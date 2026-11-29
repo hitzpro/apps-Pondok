@@ -1,0 +1,22 @@
+{
+  "name": "pondok-trx",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @pondok/api-core --filter @pondok/web run dev",
+    "dev:api": "pnpm --filter @pondok/api-core run dev",
+    "dev:web": "pnpm --filter @pondok/web run dev",
+    "db:up": "docker compose --env-file .env -f infra/docker-compose.local.yml up -d",
+    "db:down": "docker compose --env-file .env -f infra/docker-compose.local.yml down",
+    "db:logs": "docker compose --env-file .env -f infra/docker-compose.local.yml logs -f postgres",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { memoryStore } from '@pondok/db'
 import {
+  enqueueWhatsappMessage,
   generateStrongStudentPin,
   hashStudentPin,
   isWeakStudentPin,
@@ -412,6 +413,12 @@ export async function registerPinRoutes(api: FastifyInstance) {
     reqRecord.confirmedByUserId = ctx.user.id
     reqRecord.decidedAt = now
     reqRecord.notifiedAckByRequester = false
+
+    enqueueWhatsappMessage(memoryStore, {
+      studentId: student.id,
+      eventType: reqRecord.kind === 'AKTIVASI_SANTRI' ? 'PIN_SANTRI_AKTIF' : 'PIN_SANTRI_DIRESET',
+      messageText: `[Pondok TRX] Assalamu'alaikum, PIN transaksi dompet ananda ${student.fullName} telah dikonfirmasi aktif oleh Staf Keuangan (${ctx.user.fullName}) dan siap dipakai berbelanja di UMKM pondok.`,
+    })
 
     memoryStore.appendAudit({
       actorUserId: ctx.user.id,

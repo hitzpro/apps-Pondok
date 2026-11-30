@@ -7,7 +7,16 @@ import {
   type UmkmTxStatus,
 } from '@pondok/shared'
 import { apiFetch, type PublicUser } from '../api.ts'
+import { authenticateStudentPasskey, isWebAuthnSupported } from '../biometric.ts'
 import { isSafeStudentImageUrl as isSafeImageUrl } from '../photo.ts'
+import {
+  buildStudentReceiptPayload,
+  isWebSerialSupported,
+  printEscPosWebSerial,
+  printThermalViaIframe,
+  type PrintableReceipt,
+  type ThermalPaperWidth,
+} from '../receiptPrint.ts'
 import type { TerminalSnapshot } from './StudentDisplayScreen.tsx'
 
 interface PosClassOption {
@@ -34,10 +43,28 @@ interface LookedUpStudent {
   photoUrl: string
   status: string
   pinStatus: 'BELUM_ADA' | 'AKTIF' | 'TERKUNCI'
+  hasBiometric?: boolean
   failedAttempts: number
   dailyLimitRupiah: number
   spentTodayRupiah: number
   remainingDailyLimitRupiah: number
+}
+
+interface ShiftCloseRow {
+  id: string
+  umkmId: string
+  umkmName: string
+  shiftDateWib: string
+  closedByName: string
+  studentSalesCount: number
+  studentSalesRupiah: number
+  voidCount: number
+  cashSalesCount: number
+  expectedCashRupiah: number
+  actualCashRupiah: number
+  discrepancyRupiah: number
+  note: string | null
+  closedAt: string
 }
 
 interface PosSummaryResponse {
@@ -73,6 +100,7 @@ interface PosSummaryResponse {
     note: string
     createdAt: string
   }>
+  shiftCloses?: ShiftCloseRow[]
 }
 
 
@@ -98,6 +126,16 @@ export function PosPanel({
   // State pairing & preview Layar Santri real-time
   const [terminal, setTerminal] = useState<TerminalSnapshot | null>(null)
   const [fallbackPin, setFallbackPin] = useState('')
+  const [cashierBioToken, setCashierBioToken] = useState('')
+
+  // Pengaturan Cetak Struk Thermal (58mm / 80mm + privasi saldo)
+  const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>('58mm')
+  const [showBalanceOnReceipt, setShowBalanceOnReceipt] = useState(true)
+  const [lastCashReceipt, setLastCashReceipt] = useState<PrintableReceipt | null>(null)
+
+  // Tutup Shift Kasir
+  const [actualCashInput, setActualCashInput] = useState('')
+  const [shiftNote, setShiftNote] = useState('')
 
   // Input belanja & pencarian nama santri per kelas
   const [amountRupiah, setAmountRupiah] = useState('5000')
@@ -345,19 +383,135 @@ export function PosPanel({
     }
   }
 
+  async function handlePrint(receipt: PrintableReceipt, directEscPos = false) {
+    setErr(null)
+    if (!directEscPos) {
+      printThermalViaIframe(receipt, paperWidth)
+      return
+    }
+    try {
+      await printEscPosWebSerial(receipt, paperWidth)
+      setMsg(`Struk ${receipt.receiptNo} terkirim langsung ke printer thermal ESC/POS.`)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal mengirim ke printer ESC/POS')
+    }
+  }
+
+  async function handleCashierPasskeyCheckout() {
+    if (!activeUmkm || !terminal?.student || terminal.amountRupiah === null) return
+    const passkeys = (terminal.student.biometricMethods ?? []).filter(
+      (b) => b.method === 'WEBAUTHN_PASSKEY',
+    )
+    if (passkeys.length === 0) return
+    setMsg(null)
+    setErr(null)
+    try {
+      const ch = await apiFetch<{ challengeId: string; challenge: string }>(
+        '/api/pos/terminal/biometric-challenge',
+        { method: 'POST', body: JSON.stringify({ umkmId: activeUmkm.id }) },
+      )
+      const assertion = await authenticateStudentPasskey({
+        challengeBase64Url: ch.challenge,
+        credentialIds: passkeys.map((p) => p.credentialId),
+      })
+      const res = await apiFetch<{
+        transaction: { receiptNo: string; amountRupiah: number }
+      }>('/api/pos/checkout-biometric', {
+        method: 'POST',
+        body: JSON.stringify({
+          umkmId: activeUmkm.id,
+          studentId: terminal.student.id,
+          amountRupiah: terminal.amountRupiah,
+          challengeId: ch.challengeId,
+          credentialId: assertion.credentialId,
+          clientDataJsonBase64: assertion.clientDataJsonBase64,
+          authenticatorDataBase64: assertion.authenticatorDataBase64,
+          signatureBase64: assertion.signatureBase64,
+          idempotencyKey: `pos_bio_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        }),
+      })
+      setMsg(
+        `Pembayaran biometrik berhasil! Struk ${res.transaction.receiptNo} — ${formatRupiah(res.transaction.amountRupiah)}`,
+      )
+      await loadSummaryAndMeta()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Pembayaran biometrik gagal')
+    }
+  }
+
+  async function handleCashierHardwareBioCheckout(e: React.FormEvent) {
+    e.preventDefault()
+    const token = cashierBioToken.trim()
+    if (!token || !activeUmkm || !terminal?.student || terminal.amountRupiah === null) return
+    const hw = (terminal.student.biometricMethods ?? []).find(
+      (b) => b.method !== 'WEBAUTHN_PASSKEY',
+    )
+    setMsg(null)
+    setErr(null)
+    try {
+      const ch = await apiFetch<{ challengeId: string; challenge: string }>(
+        '/api/pos/terminal/biometric-challenge',
+        { method: 'POST', body: JSON.stringify({ umkmId: activeUmkm.id }) },
+      )
+      const res = await apiFetch<{
+        transaction: { receiptNo: string; amountRupiah: number }
+      }>('/api/pos/checkout-biometric', {
+        method: 'POST',
+        body: JSON.stringify({
+          umkmId: activeUmkm.id,
+          studentId: terminal.student.id,
+          amountRupiah: terminal.amountRupiah,
+          challengeId: ch.challengeId,
+          credentialId: hw?.credentialId || token,
+          tokenSecret: token,
+          idempotencyKey: `pos_hw_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        }),
+      })
+      setMsg(
+        `Pembayaran kartu/scanner berhasil! Struk ${res.transaction.receiptNo} — ${formatRupiah(res.transaction.amountRupiah)}`,
+      )
+      setCashierBioToken('')
+      await loadSummaryAndMeta()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Pembayaran kartu/scanner gagal')
+      setCashierBioToken('')
+    }
+  }
+
   async function handleRecordCashSale(e: React.FormEvent) {
     e.preventDefault()
     if (!activeUmkm) return
     setMsg(null)
     setErr(null)
+    const numericCash = Number(cashAmount)
     try {
-      await apiFetch('/api/pos/cash-sales', {
-        method: 'POST',
-        body: JSON.stringify({
-          umkmId: activeUmkm.id,
-          amountRupiah: Number(cashAmount),
-          note: `Tunai Non-Santri: ${cashBuyerCategory}`,
-        }),
+      const res = await apiFetch<{ cashSale: { id: string; createdAt: string } }>(
+        '/api/pos/cash-sales',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            umkmId: activeUmkm.id,
+            amountRupiah: numericCash,
+            note: `Tunai Non-Santri: ${cashBuyerCategory}`,
+          }),
+        },
+      )
+      const cashReceiptNo = `TUNAI-${res.cashSale.createdAt.slice(0, 10).replace(/-/g, '')}-${res.cashSale.id.slice(-6).toUpperCase()}`
+      setLastCashReceipt({
+        kind: 'TUNAI_NON_SANTRI',
+        receiptNo: cashReceiptNo,
+        umkmName: activeUmkm.name,
+        timestampIso: res.cashSale.createdAt,
+        title: 'PONDOK TRX — STRUK TUNAI',
+        subtitle: activeUmkm.name,
+        lines: [
+          { label: 'No. Struk', value: cashReceiptNo, bold: true },
+          { label: 'Waktu', value: formatWib(res.cashSale.createdAt) },
+          { label: 'Kategori', value: cashBuyerCategory, bold: true },
+        ],
+        totalLabel: 'TOTAL TUNAI',
+        totalAmountRupiah: numericCash,
+        statusBadge: 'LUNAS (TUNAI)',
       })
       setCashAmount('')
       setMsg(
@@ -367,6 +521,58 @@ export function PosPanel({
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal mencatat penjualan tunai')
     }
+  }
+
+  async function handleCloseShift(e: React.FormEvent) {
+    e.preventDefault()
+    if (!activeUmkm) return
+    setMsg(null)
+    setErr(null)
+    try {
+      const res = await apiFetch<{ shiftClose: ShiftCloseRow }>('/api/pos/shift-close', {
+        method: 'POST',
+        body: JSON.stringify({
+          umkmId: activeUmkm.id,
+          actualCashRupiah: Number(actualCashInput),
+          note: shiftNote.trim() || undefined,
+        }),
+      })
+      setMsg(
+        `Tutup shift ${activeUmkm.name} tersimpan. Selisih kas fisik: ${formatRupiah(res.shiftClose.discrepancyRupiah)}`,
+      )
+      setActualCashInput('')
+      setShiftNote('')
+      await loadSummaryAndMeta()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal menutup shift kasir')
+    }
+  }
+
+  function printShiftReport(sc: ShiftCloseRow) {
+    printThermalViaIframe(
+      {
+        kind: 'TUTUP_SHIFT',
+        receiptNo: `SHIFT-${sc.shiftDateWib}-${sc.id.slice(-4).toUpperCase()}`,
+        umkmName: sc.umkmName,
+        timestampIso: sc.closedAt,
+        title: 'PONDOK TRX — TUTUP SHIFT KASIR',
+        subtitle: sc.umkmName,
+        lines: [
+          { label: 'Tanggal WIB', value: sc.shiftDateWib, bold: true },
+          { label: 'Kasir', value: sc.closedByName },
+          { label: 'Belanja Santri', value: `${sc.studentSalesCount}x (${formatRupiah(sc.studentSalesRupiah)})` },
+          { label: 'Transaksi Void', value: `${sc.voidCount}x` },
+          { label: 'Tunai Non-Santri', value: `${sc.cashSalesCount}x (${formatRupiah(sc.expectedCashRupiah)})` },
+          { label: 'Kas Fisik Laci', value: formatRupiah(sc.actualCashRupiah), bold: true },
+          { label: 'Selisih Kas', value: formatRupiah(sc.discrepancyRupiah), bold: true },
+        ],
+        totalLabel: 'OMZET HARI INI',
+        totalAmountRupiah: sc.studentSalesRupiah + sc.expectedCashRupiah,
+        statusBadge: sc.discrepancyRupiah === 0 ? 'KAS COCOK' : 'ADA SELISIH',
+        footnote: sc.note ?? undefined,
+      },
+      paperWidth,
+    )
   }
 
   return (
@@ -409,6 +615,37 @@ export function PosPanel({
             Buka /layar-santri (Tab / Perangkat Lain) ↗
           </a>
         </div>
+      </section>
+
+      {/* Pengaturan Printer Struk Thermal */}
+      <section className="flex flex-wrap items-center justify-between gap-3 border border-black px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <strong>Printer Struk Thermal:</strong>
+          <label className="flex items-center gap-1">
+            Lebar Kertas:
+            <select
+              value={paperWidth}
+              onChange={(e) => setPaperWidth(e.target.value as ThermalPaperWidth)}
+              className="border border-black bg-white px-2 py-0.5 font-mono text-xs"
+            >
+              <option value="58mm">58mm (Mini Thermal)</option>
+              <option value="80mm">80mm (Kasir Lebar)</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={showBalanceOnReceipt}
+              onChange={(e) => setShowBalanceOnReceipt(e.target.checked)}
+            />
+            Tampilkan sisa saldo santri di struk
+          </label>
+        </div>
+        <span className="font-mono text-[11px]">
+          {isWebSerialSupported()
+            ? 'ESC/POS WebSerial Langsung: Siap (Chrome/Edge)'
+            : 'Mode Cetak Standar Browser (58mm/80mm)'}
+        </span>
       </section>
 
       {msg && <div className="border border-black bg-neutral-100 p-3 text-sm">{msg}</div>}
@@ -699,6 +936,7 @@ export function PosPanel({
                           <div className="font-bold">{stu.fullName}</div>
                           <div className="font-mono text-[11px]">
                             NIS {stu.nis} · {stu.className} · PIN: {stu.pinStatus}
+                            {stu.hasBiometric ? ' · Biometrik: AKTIF' : ''}
                           </div>
                         </div>
                       </div>
@@ -797,44 +1035,87 @@ export function PosPanel({
                       </div>
                     ) : null}
 
-                    {/* Opsi cadangan: kasir dapat tetap memproses PIN langsung dari layar ini jika belum pakai iPad/monitor ke-2 */}
-                    {terminal.student.pinStatus === 'AKTIF' &&
-                    terminal.student.status === 'AKTIF' ? (
-                      <form onSubmit={handleFallbackCheckout} className="space-y-2 border-t border-black pt-3">
-                        <label className="block text-[11px] font-bold uppercase">
-                          {terminal.paired
-                            ? 'Atau masukkan PIN di sini (opsional jika santri kesulitan di layar terpisah):'
-                            : 'Masukkan PIN 4-Digit Santri (Mode 1 Layar):'}
-                        </label>
-                        <div className="flex gap-2">
-                          <input
-                            type="password"
-                            inputMode="numeric"
-                            pattern="\d{4}"
-                            maxLength={4}
-                            required
-                            value={fallbackPin}
-                            onChange={(e) =>
-                              setFallbackPin(e.target.value.replace(/\D/g, '').slice(0, 4))
-                            }
-                            placeholder="••••"
-                            className="w-32 border border-black px-3 py-1.5 text-center font-mono text-lg tracking-widest"
-                          />
-                          <button
-                            type="submit"
-                            className="flex-1 border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
-                          >
-                            Bayar Sekarang
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleCancelOrResetOrder}
-                            className="border border-black px-3 py-1.5 text-xs font-bold hover:bg-neutral-200"
-                          >
-                            Batalkan
-                          </button>
-                        </div>
-                      </form>
+                    {/* Opsi cadangan di kasir: PIN atau Scanner Biometrik/RFID USB */}
+                    {terminal.student.status === 'AKTIF' ? (
+                      <div className="space-y-3 border-t border-black pt-3">
+                        {terminal.student.pinStatus === 'AKTIF' && (
+                          <form onSubmit={handleFallbackCheckout} className="space-y-2">
+                            <label className="block text-[11px] font-bold uppercase">
+                              {terminal.paired
+                                ? 'Atau masukkan PIN di sini (opsional jika santri kesulitan di layar terpisah):'
+                                : 'Masukkan PIN 4-Digit Santri (Mode 1 Layar):'}
+                            </label>
+                            <div className="flex gap-2">
+                              <input
+                                type="password"
+                                inputMode="numeric"
+                                pattern="\d{4}"
+                                maxLength={4}
+                                required
+                                value={fallbackPin}
+                                onChange={(e) =>
+                                  setFallbackPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                                }
+                                placeholder="••••"
+                                className="w-32 border border-black px-3 py-1.5 text-center font-mono text-lg tracking-widest"
+                              />
+                              <button
+                                type="submit"
+                                className="flex-1 border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Bayar Pakai PIN
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCancelOrResetOrder}
+                                className="border border-black px-3 py-1.5 text-xs font-bold hover:bg-neutral-200"
+                              >
+                                Batalkan
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        {(terminal.student.biometricMethods?.length ?? 0) > 0 && (
+                          <div className="border border-black bg-neutral-100 p-2.5 space-y-2">
+                            <div className="text-[11px] font-bold uppercase">
+                              Atau Bayar Langsung via Biometrik Kasir:
+                            </div>
+                            {terminal.student.biometricMethods!.some(
+                              (b) => b.method === 'WEBAUTHN_PASSKEY',
+                            ) &&
+                              isWebAuthnSupported() && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCashierPasskeyCheckout()}
+                                  className="w-full border border-black bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-200"
+                                >
+                                  Scan Sidik Jari / Passkey di Perangkat Kasir
+                                </button>
+                              )}
+                            {terminal.student.biometricMethods!.some(
+                              (b) => b.method !== 'WEBAUTHN_PASSKEY',
+                            ) && (
+                              <form onSubmit={handleCashierHardwareBioCheckout} className="flex gap-2">
+                                <input
+                                  type="password"
+                                  value={cashierBioToken}
+                                  onChange={(e) => setCashierBioToken(e.target.value)}
+                                  placeholder="Tap Kartu RFID / USB Fingerprint..."
+                                  className="flex-1 border border-black bg-white px-2 py-1 font-mono text-xs"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={!cashierBioToken.trim()}
+                                  className="border border-black bg-black px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
+                                >
+                                  Bayar Biometrik
+                                </button>
+                              </form>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -860,26 +1141,78 @@ export function PosPanel({
                   <div>
                     Sisa Batas Harian: {formatRupiah(terminal.lastReceipt.remainingDailyLimitRupiah)}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCancelOrResetOrder}
-                    className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
-                  >
-                    Siapkan Layar untuk Santri Berikutnya
-                  </button>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handlePrint(
+                          buildStudentReceiptPayload({
+                            receiptNo: terminal.lastReceipt!.receiptNo,
+                            umkmName: activeUmkm.name,
+                            studentName: terminal.lastReceipt!.studentName,
+                            studentNis: terminal.student?.nis,
+                            className: terminal.student?.className,
+                            amountRupiah: terminal.lastReceipt!.amountRupiah,
+                            status: 'SELESAI',
+                            remainingBalanceRupiah: terminal.lastReceipt!.remainingBalanceRupiah,
+                            remainingDailyLimitRupiah:
+                              terminal.lastReceipt!.remainingDailyLimitRupiah,
+                            showBalance: showBalanceOnReceipt,
+                          }),
+                          false,
+                        )
+                      }
+                      className="border border-black bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-200"
+                    >
+                      Cetak Struk ({paperWidth})
+                    </button>
+                    {isWebSerialSupported() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handlePrint(
+                            buildStudentReceiptPayload({
+                              receiptNo: terminal.lastReceipt!.receiptNo,
+                              umkmName: activeUmkm.name,
+                              studentName: terminal.lastReceipt!.studentName,
+                              studentNis: terminal.student?.nis,
+                              className: terminal.student?.className,
+                              amountRupiah: terminal.lastReceipt!.amountRupiah,
+                              status: 'SELESAI',
+                              remainingBalanceRupiah: terminal.lastReceipt!.remainingBalanceRupiah,
+                              remainingDailyLimitRupiah:
+                                terminal.lastReceipt!.remainingDailyLimitRupiah,
+                              showBalance: showBalanceOnReceipt,
+                            }),
+                            true,
+                          )
+                        }
+                        className="border border-black bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-200"
+                      >
+                        ESC/POS Langsung
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCancelOrResetOrder}
+                      className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      Siapkan Layar untuk Santri Berikutnya
+                    </button>
+                  </div>
                 </div>
               )}
             </section>
 
             {/* Penjualan Tunai Non-Santri dengan Select Option (tanpa ketik) */}
-            <section className="border border-black p-4">
+            <section className="border border-black p-4 space-y-3">
               <h3 className="border-b border-black pb-2 text-sm font-bold uppercase">
                 Catat Penjualan Tunai Non-Santri ({activeUmkm.name})
               </h3>
-              <p className="mt-1 text-xs">
+              <p className="text-xs">
                 Pilih kategori pembeli langsung tanpa mengetik. Tidak menyentuh saldo dompet santri.
               </p>
-              <form onSubmit={handleRecordCashSale} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <form onSubmit={handleRecordCashSale} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <input
                   type="number"
                   min={500}
@@ -908,12 +1241,61 @@ export function PosPanel({
                   Catat Tunai
                 </button>
               </form>
+              {lastCashReceipt && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border border-black bg-neutral-100 p-2 text-xs">
+                  <span className="font-mono font-bold">{lastCashReceipt.receiptNo}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handlePrint(lastCashReceipt, false)}
+                    className="border border-black bg-white px-2.5 py-1 text-[11px] font-bold hover:bg-neutral-200"
+                  >
+                    Cetak Struk Tunai ({paperWidth})
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Tutup Shift / Tutup Hari Kasir */}
+            <section className="border border-black p-4 space-y-3">
+              <div className="border-b border-black pb-2">
+                <h3 className="text-sm font-bold uppercase">
+                  Tutup Shift / Rekap Hari Ini ({activeUmkm.name})
+                </h3>
+                <p className="text-[11px]">
+                  Klik Tutup Shift hanya saat warung benar-benar tutup di malam hari. Pencairan
+                  saldo ke loket tetap bisa diajukan kapan saja tanpa Tutup Shift.
+                </p>
+              </div>
+              <form onSubmit={handleCloseShift} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  placeholder="Kas Fisik Tunai di Laci (Rp)"
+                  value={actualCashInput}
+                  onChange={(e) => setActualCashInput(e.target.value)}
+                  className="border border-black px-2 py-1.5 font-mono text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Catatan serah terima (opsional)"
+                  value={shiftNote}
+                  onChange={(e) => setShiftNote(e.target.value)}
+                  className="border border-black px-2 py-1.5 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  Simpan Tutup Shift
+                </button>
+              </form>
             </section>
           </div>
         </div>
       )}
 
-      {/* Riwayat Transaksi POS Santri & Tombol Void 5 Menit */}
+      {/* Riwayat Transaksi POS Santri & Tombol Cetak + Void 5 Menit */}
       {summary && (
         <section className="border border-black p-4">
           <h3 className="border-b border-black pb-2 text-sm font-bold uppercase">
@@ -928,13 +1310,14 @@ export function PosPanel({
                   <th className="border-r border-black p-2 text-left">Santri</th>
                   <th className="border-r border-black p-2 text-right">Nominal</th>
                   <th className="border-r border-black p-2 text-left">Status</th>
+                  <th className="border-r border-black p-2 text-left">Cetak Struk</th>
                   <th className="p-2 text-left">Pembatalan Cepat (≤ 5 Menit)</th>
                 </tr>
               </thead>
               <tbody>
                 {summary.transactions.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="p-3 text-center">
+                    <td colSpan={7} className="p-3 text-center">
                       Belum ada transaksi belanja santri.
                     </td>
                   </tr>
@@ -958,6 +1341,30 @@ export function PosPanel({
                       {tx.voidReason && (
                         <div className="text-[11px]">Alasan: {tx.voidReason}</div>
                       )}
+                    </td>
+                    <td className="border-r border-black p-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handlePrint(
+                            buildStudentReceiptPayload({
+                              receiptNo: tx.receiptNo,
+                              umkmName: tx.umkmName,
+                              studentName: tx.studentName,
+                              studentNis: tx.studentNis,
+                              className: tx.className,
+                              amountRupiah: tx.amountRupiah,
+                              status: tx.status,
+                              showBalance: false,
+                              createdAt: tx.createdAt,
+                            }),
+                            false,
+                          )
+                        }
+                        className="border border-black bg-white px-2 py-0.5 text-[11px] font-bold hover:bg-neutral-200"
+                      >
+                        Cetak ({paperWidth})
+                      </button>
                     </td>
                     <td className="p-2">
                       {canOperateCashier && tx.canVoidNow ? (
@@ -984,6 +1391,65 @@ export function PosPanel({
                           {tx.status === 'DIBATALKAN' ? 'Sudah dibatalkan' : 'Batas 5 menit lewat'}
                         </span>
                       )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Riwayat Tutup Shift Kasir */}
+      {summary?.shiftCloses && summary.shiftCloses.length > 0 && (
+        <section className="border border-black p-4">
+          <h3 className="border-b border-black pb-2 text-sm font-bold uppercase">
+            Riwayat Tutup Shift Kasir ({summary.shiftCloses.length})
+          </h3>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full border-collapse border border-black text-xs">
+              <thead>
+                <tr className="border-b border-black bg-neutral-100">
+                  <th className="border-r border-black p-2 text-left">Tanggal / Waktu</th>
+                  <th className="border-r border-black p-2 text-left">Unit UMKM & Kasir</th>
+                  <th className="border-r border-black p-2 text-right">Omzet Santri</th>
+                  <th className="border-r border-black p-2 text-right">Tunai Sistem</th>
+                  <th className="border-r border-black p-2 text-right">Tunai Fisik Laci</th>
+                  <th className="border-r border-black p-2 text-right">Selisih</th>
+                  <th className="p-2 text-left">Cetak</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.shiftCloses.map((sc) => (
+                  <tr key={sc.id} className="border-b border-black">
+                    <td className="border-r border-black p-2 font-mono">
+                      <div>{sc.shiftDateWib}</div>
+                      <div className="text-[11px]">{formatWib(sc.closedAt)}</div>
+                    </td>
+                    <td className="border-r border-black p-2">
+                      <strong>{sc.umkmName}</strong>
+                      <div className="text-[11px]">{sc.closedByName}</div>
+                    </td>
+                    <td className="border-r border-black p-2 text-right font-mono">
+                      {formatRupiah(sc.studentSalesRupiah)} ({sc.studentSalesCount}x)
+                    </td>
+                    <td className="border-r border-black p-2 text-right font-mono">
+                      {formatRupiah(sc.expectedCashRupiah)}
+                    </td>
+                    <td className="border-r border-black p-2 text-right font-mono font-bold">
+                      {formatRupiah(sc.actualCashRupiah)}
+                    </td>
+                    <td className="border-r border-black p-2 text-right font-mono font-bold">
+                      {formatRupiah(sc.discrepancyRupiah)}
+                    </td>
+                    <td className="p-2">
+                      <button
+                        type="button"
+                        onClick={() => printShiftReport(sc)}
+                        className="border border-black bg-white px-2 py-0.5 text-[11px] font-bold hover:bg-neutral-200"
+                      >
+                        Cetak Rekap
+                      </button>
                     </td>
                   </tr>
                 ))}

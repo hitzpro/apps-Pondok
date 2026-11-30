@@ -1,15 +1,22 @@
 import type {
+  BiometricMethod,
+  BiometricStatus,
   ClassGender,
+  CollectiveWithdrawalStatus,
   JournalDirection,
   LedgerAccountType,
   PinResetStatus,
   Role,
+  SettlementChannel,
+  SettlementPickupSchedule,
+  SettlementStatus,
   StudentStatus,
   TerminalStatus,
   TopupStatus,
   TopupType,
   UmkmCategory,
   UmkmTxStatus,
+  WhatsappOutboxStatus,
 } from '@pondok/shared'
 
 export interface UserRecord {
@@ -270,6 +277,145 @@ export interface SystemPolicyRecord {
   largeTransactionThresholdRupiah: bigint
 }
 
+export interface StudentBiometricRecord {
+  id: string
+  studentId: string
+  method: BiometricMethod
+  label: string
+  credentialId: string
+  credentialHmac: string | null
+  publicKeySpkiBase64: string | null
+  failedAttempts: number
+  isLocked: boolean
+  status: BiometricStatus
+  enrolledByUserId: string
+  confirmedByUserId: string
+  lastUsedAt: string | null
+  createdAt: string
+}
+
+export interface BiometricEnrollRequestRecord {
+  id: string
+  studentId: string
+  method: BiometricMethod
+  label: string
+  credentialId: string
+  pendingCredentialHmac: string | null
+  publicKeySpkiBase64: string | null
+  note: string | null
+  status: PinResetStatus
+  requestedByUserId: string
+  confirmedByUserId: string | null
+  rejectionReason: string | null
+  createdAt: string
+  decidedAt: string | null
+}
+
+export interface BiometricChallengeRecord {
+  id: string
+  terminalId: string
+  studentId: string
+  challenge: string
+  expiresAt: string
+  used: boolean
+}
+
+export interface UmkmSettlementRecord {
+  id: string
+  settlementNo: string
+  umkmId: string
+  amountRupiah: bigint
+  channel: SettlementChannel
+  pickupSchedule: SettlementPickupSchedule
+  digitalVoucherCode: string | null
+  pickupExpiresAt: string | null
+  note: string | null
+  status: SettlementStatus
+  requestedByUserId: string
+  approvedByUserId: string | null
+  cashHandedOverByUserId: string | null
+  cashHandedOverAt: string | null
+  rejectionReason: string | null
+  journalId: string | null
+  createdAt: string
+  decidedAt: string | null
+}
+
+export interface PosShiftCloseRecord {
+  id: string
+  umkmId: string
+  shiftDateWib: string
+  closedByUserId: string
+  studentSalesCount: number
+  studentSalesRupiah: bigint
+  voidCount: number
+  cashSalesCount: number
+  expectedCashRupiah: bigint
+  actualCashRupiah: bigint
+  discrepancyRupiah: bigint
+  note: string | null
+  closedAt: string
+}
+
+export interface WhatsappOutboxRecord {
+  id: string
+  studentId: string
+  guardianId: string
+  guardianName: string
+  whatsappNumber: string
+  eventType: string
+  messageText: string
+  status: WhatsappOutboxStatus
+  attempts: number
+  lastError: string | null
+  createdAt: string
+  sentAt: string | null
+}
+
+export interface CollectiveFundRecord {
+  id: string
+  name: string
+  description: string
+  targetAmountPerStudentRupiah: bigint
+  targetClassId: string | null
+  collectiveAccountId: string
+  advanceAccountId: string
+  createdByUserId: string
+  createdAt: string
+}
+
+export interface CollectiveContributionRecord {
+  id: string
+  fundId: string
+  studentId: string | null
+  source: 'KAS_PONDOK' | 'REKENING_BANK' | 'DOMPET_SANTRI'
+  authMethod: 'PIN_SANTRI' | 'TUNAI_LOKET' | 'ADMIN_POTONG'
+  amountRupiah: bigint
+  note: string
+  journalId: string
+  recordedByUserId: string
+  createdAt: string
+}
+
+export interface CollectiveWithdrawalRecord {
+  id: string
+  withdrawalNo: string
+  fundId: string
+  channel: 'KAS_PONDOK' | 'REKENING_BANK'
+  amountRupiah: bigint
+  recipientName: string
+  note: string
+  status: CollectiveWithdrawalStatus
+  requestedByUserId: string
+  approvedByUserId: string | null
+  completedByUserId: string | null
+  rejectionReason: string | null
+  journalId: string | null
+  createdAt: string
+  disbursedAt: string | null
+  completedAt: string | null
+}
+
 export class InMemoryPondokStore {
   users = new Map<string, UserRecord>()
   sessions = new Map<string, SessionRecord>()
@@ -288,8 +434,17 @@ export class InMemoryPondokStore {
   bankWebhookEvents = new Map<string, BankWebhookEventRecord>()
   studentPins = new Map<string, StudentPinRecord>()
   pinResetRequests = new Map<string, PinResetRequestRecord>()
+  studentBiometrics = new Map<string, StudentBiometricRecord>()
+  biometricEnrollRequests = new Map<string, BiometricEnrollRequestRecord>()
+  biometricChallenges = new Map<string, BiometricChallengeRecord>()
   umkmTransactions = new Map<string, UmkmTransactionRecord>()
   umkmCashSales = new Map<string, UmkmCashSaleRecord>()
+  umkmSettlements = new Map<string, UmkmSettlementRecord>()
+  posShiftCloses = new Map<string, PosShiftCloseRecord>()
+  whatsappOutbox: WhatsappOutboxRecord[] = []
+  collectiveFunds = new Map<string, CollectiveFundRecord>()
+  collectiveContributions: CollectiveContributionRecord[] = []
+  collectiveWithdrawals = new Map<string, CollectiveWithdrawalRecord>()
   posTerminals = new Map<string, PosTerminalRecord>()
   auditLogs: AuditLogRecord[] = []
   rateLimitMap = new Map<string, { count: number; resetAt: number }>()
@@ -371,8 +526,17 @@ export class InMemoryPondokStore {
     this.bankWebhookEvents.clear()
     this.studentPins.clear()
     this.pinResetRequests.clear()
+    this.studentBiometrics.clear()
+    this.biometricEnrollRequests.clear()
+    this.biometricChallenges.clear()
     this.umkmTransactions.clear()
     this.umkmCashSales.clear()
+    this.umkmSettlements.clear()
+    this.posShiftCloses.clear()
+    this.whatsappOutbox = []
+    this.collectiveFunds.clear()
+    this.collectiveContributions = []
+    this.collectiveWithdrawals.clear()
     this.posTerminals.clear()
     this.auditLogs = []
     this.rateLimitMap.clear()

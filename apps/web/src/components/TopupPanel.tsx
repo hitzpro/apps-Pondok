@@ -263,207 +263,98 @@ export function TopupPanel({ user }: { user: PublicUser }) {
       {err && <div className="border border-black bg-neutral-100 p-3 text-sm font-bold">{err}</div>}
 
       {canOperate && (
-        <div className="grid gap-6 md:grid-cols-2">
-          {/* Jalur 1: Transfer Bank Otomatis via VA + Simulator API Bank */}
-          <section className="border-2 border-black p-4">
-            <div className="flex items-center justify-between border-b border-black pb-2">
+        <section className="border-2 border-black p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-2">
+            <div>
               <h3 className="text-sm font-bold uppercase">
-                Simulator Transfer Bank (Virtual Account Tetap)
+                Top-Up Tunai di Loket (Bayar Cash / Uang Kertas)
               </h3>
-              <span className="border border-black px-2 py-0.5 font-mono text-[11px]">
-                {simulatorEnabled ? 'MODE SIMULASI' : 'NONAKTIF'}
-              </span>
-            </div>
-            <p className="mt-2 text-xs">
-              Setiap santri punya 1 Nomor VA tetap. Anggap kotak ini sebagai HP/m-Banking orang tua:
-              begitu tombol simulasi ditekan, bank mengirim kabar otomatis dan saldo langsung masuk
-              tanpa verifikasi manual.
-            </p>
-
-            {simulatorEnabled ? (
-              <form onSubmit={handleSimulateVa} className="mt-3 space-y-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase">
-                    Pilih Santri & Nomor VA Tetapnya
-                  </label>
-                  <select
-                    required
-                    value={vaStudentId}
-                    onChange={(e) => setVaStudentId(e.target.value)}
-                    className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
-                  >
-                    <option value="">Pilih Santri</option>
-                    {students.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.vaNumber} — {s.fullName} ({s.className}) [Saldo:{' '}
-                        {formatRupiah(s.balanceRupiah ?? 0)}]
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {selectedVaStudent && (
-                  <div className="border border-black bg-neutral-100 p-2 font-mono text-xs">
-                    Nomor VA Tujuan: <strong>{selectedVaStudent.vaNumber}</strong> (a.n.{' '}
-                    {selectedVaStudent.fullName})
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold uppercase">Bank Pengirim</label>
-                    <select
-                      value={vaBank}
-                      onChange={(e) => setVaBank(e.target.value as SimulatedBank)}
-                      className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
-                    >
-                      {SIMULATED_BANKS.map((b) => (
-                        <option key={b} value={b}>
-                          {b} Virtual Account
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase">Nominal Transfer (Rp)</label>
-                    <input
-                      type="number"
-                      min={1000}
-                      step={500}
-                      required
-                      value={vaAmount}
-                      onChange={(e) => setVaAmount(e.target.value)}
-                      className="mt-1 w-full border border-black px-2 py-1.5 font-mono text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {[50000, 100000, 300000, 500000].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setVaAmount(String(preset))}
-                      className="border border-black px-2 py-0.5 font-mono text-xs hover:bg-neutral-200"
-                    >
-                      {formatRupiah(preset)}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold uppercase">Skenario Simulasi</label>
-                    <select
-                      value={vaOutcome}
-                      onChange={(e) => setVaOutcome(e.target.value as 'SETTLEMENT' | 'FAILED')}
-                      className="mt-1 w-full border border-black px-2 py-1.5 text-xs"
-                    >
-                      <option value="SETTLEMENT">Transfer Berhasil (Masuk Otomatis)</option>
-                      <option value="FAILED">Transfer Gagal / Dibatalkan</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase">Berita (Opsional)</label>
-                    <input
-                      type="text"
-                      value={vaNote}
-                      onChange={(e) => setVaNote(e.target.value)}
-                      placeholder="Uang saku bulan ini"
-                      className="mt-1 w-full border border-black px-2 py-1.5 text-xs"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!selectedVaStudent}
-                  className="w-full border border-black bg-black px-4 py-2 text-xs font-bold text-white hover:bg-neutral-800 disabled:opacity-50"
-                >
-                  Simulasikan Transfer Masuk Sekarang
-                </button>
-              </form>
-            ) : (
-              <p className="mt-3 border border-black p-3 text-xs">
-                Mode simulator dimatikan. Transfer VA hanya diproses dari webhook bank resmi.
+              <p className="mt-1 text-xs">
+                Loket Keuangan pondok khusus melayani penyetoran uang tunai (cash). Untuk top-up
+                melalui Transfer Bank / Virtual Account, nantinya dilakukan langsung lewat{' '}
+                <strong>Panel User Orang Tua</strong>.
               </p>
-            )}
+            </div>
+            <span className="border border-black bg-black px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+              FOKUS LOKET CASH
+            </span>
+          </div>
 
-            {lastWebhookInfo && (
-              <div className="mt-3 border border-black bg-neutral-100 p-2 font-mono text-[11px]">
-                <strong>Log Sinyal Bank:</strong> {lastWebhookInfo}
+          <form onSubmit={handleCashTopup} className="grid gap-3 md:grid-cols-3">
+            <div>
+              <label className="block text-xs font-bold uppercase">Santri Aktif</label>
+              <select
+                required
+                value={cashStudentId}
+                onChange={(e) => setCashStudentId(e.target.value)}
+                className="mt-1 w-full border border-black bg-white px-2 py-1.5 text-sm"
+              >
+                <option value="">Pilih Santri</option>
+                {students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.fullName} ({s.nis}) — {s.className} [Saldo:{' '}
+                    {formatRupiah(s.balanceRupiah ?? 0)}]
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase">Nominal Tunai (Rp)</label>
+              <input
+                type="number"
+                min={1000}
+                step={500}
+                required
+                value={cashAmount}
+                onChange={(e) => setCashAmount(e.target.value)}
+                className="mt-1 w-full border border-black px-2 py-1.5 font-mono text-sm"
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {[50000, 100000, 200000, 500000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCashAmount(String(preset))}
+                    className="border border-black px-2 py-0.5 font-mono text-[11px] hover:bg-neutral-200"
+                  >
+                    {formatRupiah(preset)}
+                  </button>
+                ))}
               </div>
-            )}
-          </section>
-
-          {/* Jalur 2: Top-Up Tunai di Loket */}
-          <section className="border border-black p-4">
-            <h3 className="border-b border-black pb-2 text-sm font-bold uppercase">
-              Top-Up Tunai di Loket (Uang Kertas)
-            </h3>
-            <p className="mt-2 text-xs">
-              Dipakai jika wali santri datang langsung menyerahkan uang kertas ke petugas loket
-              pondok.
-            </p>
-            <form onSubmit={handleCashTopup} className="mt-3 space-y-3">
-              <div>
-                <label className="block text-xs font-bold uppercase">Santri Aktif</label>
-                <select
-                  required
-                  value={cashStudentId}
-                  onChange={(e) => setCashStudentId(e.target.value)}
-                  className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
-                >
-                  <option value="">Pilih Santri</option>
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.fullName} ({s.nis}) — {s.className} [Saldo:{' '}
-                      {formatRupiah(s.balanceRupiah ?? 0)}]
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold uppercase">Nominal Tunai (Rp)</label>
-                <input
-                  type="number"
-                  min={1000}
-                  step={500}
-                  required
-                  value={cashAmount}
-                  onChange={(e) => setCashAmount(e.target.value)}
-                  className="mt-1 w-full border border-black px-2 py-1.5 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold uppercase">Catatan (Opsional)</label>
-                <input
-                  type="text"
-                  value={cashNote}
-                  onChange={(e) => setCashNote(e.target.value)}
-                  placeholder="Titipan wali langsung di loket"
-                  className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
-                />
-              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase">Catatan (Opsional)</label>
+              <input
+                type="text"
+                value={cashNote}
+                onChange={(e) => setCashNote(e.target.value)}
+                placeholder="Titipan wali langsung di loket"
+                className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
+              />
+            </div>
+            <div className="md:col-span-3">
               <button
                 type="submit"
-                className="w-full border border-black bg-black px-4 py-2 text-xs font-bold text-white hover:bg-neutral-800"
+                className="border border-black bg-black px-5 py-2 text-xs font-bold text-white hover:bg-neutral-800"
               >
-                Terima & Catat Top-Up Tunai
+                Terima Uang Cash & Catat Top-Up Santri
               </button>
-            </form>
-          </section>
-        </div>
+            </div>
+          </form>
+        </section>
       )}
 
-      {/* Menu Cadangan Manual (Disembunyikan secara default sesuai pilihan pengguna) */}
+      {/* Simulasi Panel Orang Tua (VA) & Cadangan Manual (Dilipat secara default) */}
       {canOperate && (
         <section className="border border-black p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="text-xs font-bold uppercase">Cara Manual / Cadangan</span>
+              <span className="text-xs font-bold uppercase">
+                Simulasi Transfer Panel Ortu (VA) & Cara Manual
+              </span>
               <span className="ml-2 text-xs">
-                (Transfer kode unik & unggah file CSV mutasi bank jika suatu saat tidak pakai API)
+                (Disembunyikan agar loket fokus cash — buka hanya saat uji coba webhook transfer
+                bank / impor mutasi CSV)
               </span>
             </div>
             <button
@@ -471,74 +362,190 @@ export function TopupPanel({ user }: { user: PublicUser }) {
               onClick={() => setShowManualBackup((v) => !v)}
               className="border border-black px-3 py-1 text-xs font-bold hover:bg-neutral-200"
             >
-              {showManualBackup ? 'Sembunyikan Cara Manual' : 'Tampilkan Cara Manual / Cadangan'}
+              {showManualBackup ? 'Tutup Simulasi Transfer' : 'Buka Simulasi Transfer / Manual'}
             </button>
           </div>
 
           {showManualBackup && (
-            <div className="mt-4 grid gap-6 border-t border-black pt-4 md:grid-cols-2">
-              <form onSubmit={handleManualTransferCreate} className="space-y-2 border border-black p-3">
-                <h4 className="border-b border-black pb-1 text-xs font-bold uppercase">
-                  Buat Pengajuan Transfer Manual (Kode Unik 3 Digit)
-                </h4>
-                <select
-                  required
-                  value={manualStudentId}
-                  onChange={(e) => setManualStudentId(e.target.value)}
-                  className="w-full border border-black px-2 py-1 text-xs"
-                >
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.fullName} ({s.nis})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={1000}
-                  step={500}
-                  required
-                  value={manualAmount}
-                  onChange={(e) => setManualAmount(e.target.value)}
-                  className="w-full border border-black px-2 py-1 font-mono text-xs"
-                />
-                <input
-                  type="text"
-                  value={manualNote}
-                  onChange={(e) => setManualNote(e.target.value)}
-                  placeholder="Catatan pengirim"
-                  className="w-full border border-black px-2 py-1 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
-                >
-                  Buat Kode Unik Manual
-                </button>
-              </form>
+            <div className="mt-4 space-y-6 border-t border-black pt-4">
+              <div className="border border-black p-4">
+                <div className="flex items-center justify-between border-b border-black pb-2">
+                  <h4 className="text-xs font-bold uppercase">
+                    Simulator Transfer Bank — Calon Panel Orang Tua (Virtual Account Tetap)
+                  </h4>
+                  <span className="border border-black px-2 py-0.5 font-mono text-[11px]">
+                    {simulatorEnabled ? 'MODE SIMULASI' : 'NONAKTIF'}
+                  </span>
+                </div>
+                {simulatorEnabled ? (
+                  <form onSubmit={handleSimulateVa} className="mt-3 space-y-3">
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-bold uppercase">
+                          Pilih Santri & Nomor VA Tetapnya
+                        </label>
+                        <select
+                          required
+                          value={vaStudentId}
+                          onChange={(e) => setVaStudentId(e.target.value)}
+                          className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
+                        >
+                          <option value="">Pilih Santri</option>
+                          {students.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.vaNumber} — {s.fullName} ({s.className}) [Saldo:{' '}
+                              {formatRupiah(s.balanceRupiah ?? 0)}]
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-xs font-bold uppercase">Bank Pengirim</label>
+                          <select
+                            value={vaBank}
+                            onChange={(e) => setVaBank(e.target.value as SimulatedBank)}
+                            className="mt-1 w-full border border-black px-2 py-1.5 text-sm"
+                          >
+                            {SIMULATED_BANKS.map((b) => (
+                              <option key={b} value={b}>
+                                {b} Virtual Account
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold uppercase">Nominal (Rp)</label>
+                          <input
+                            type="number"
+                            min={1000}
+                            step={500}
+                            required
+                            value={vaAmount}
+                            onChange={(e) => setVaAmount(e.target.value)}
+                            className="mt-1 w-full border border-black px-2 py-1.5 font-mono text-sm"
+                          />
+                        </div>
+                      </div>
+                    </div>
 
-              <form onSubmit={handleImportMutations} className="space-y-2 border border-black p-3">
-                <h4 className="border-b border-black pb-1 text-xs font-bold uppercase">
-                  Impor Mutasi Bank CSV (Cadangan)
-                </h4>
-                <textarea
-                  rows={4}
-                  value={mutationCsv}
-                  onChange={(e) => setMutationCsv(e.target.value)}
-                  className="w-full border border-black p-2 font-mono text-xs"
-                />
-                <button
-                  type="submit"
-                  className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
-                >
-                  Impor & Cocokkan Mutasi CSV
-                </button>
-                {mutations.length > 0 && (
-                  <p className="font-mono text-[11px]">
-                    Mutasi CSV tersimpan: {mutations.length} baris.
+                    {selectedVaStudent && (
+                      <div className="border border-black bg-neutral-100 p-2 font-mono text-xs">
+                        Nomor VA Tujuan: <strong>{selectedVaStudent.vaNumber}</strong> (a.n.{' '}
+                        {selectedVaStudent.fullName})
+                      </div>
+                    )}
+
+                    <div className="grid gap-2 md:grid-cols-3">
+                      <div>
+                        <label className="block text-xs font-bold uppercase">Skenario</label>
+                        <select
+                          value={vaOutcome}
+                          onChange={(e) => setVaOutcome(e.target.value as 'SETTLEMENT' | 'FAILED')}
+                          className="mt-1 w-full border border-black px-2 py-1.5 text-xs"
+                        >
+                          <option value="SETTLEMENT">Transfer Berhasil (Masuk Otomatis)</option>
+                          <option value="FAILED">Transfer Gagal / Dibatalkan</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold uppercase">Berita (Opsional)</label>
+                        <input
+                          type="text"
+                          value={vaNote}
+                          onChange={(e) => setVaNote(e.target.value)}
+                          placeholder="Uang saku bulan ini"
+                          className="mt-1 w-full border border-black px-2 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          disabled={!selectedVaStudent}
+                          className="w-full border border-black bg-black px-4 py-2 text-xs font-bold text-white hover:bg-neutral-800 disabled:opacity-50"
+                        >
+                          Simulasikan Transfer VA Masuk
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="mt-3 border border-black p-3 text-xs">
+                    Mode simulator dimatikan. Transfer VA hanya diproses dari webhook bank resmi.
                   </p>
                 )}
-              </form>
+
+                {lastWebhookInfo && (
+                  <div className="mt-3 border border-black bg-neutral-100 p-2 font-mono text-[11px]">
+                    <strong>Log Sinyal Bank:</strong> {lastWebhookInfo}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid gap-6 md:grid-cols-2">
+                <form onSubmit={handleManualTransferCreate} className="space-y-2 border border-black p-3">
+                  <h4 className="border-b border-black pb-1 text-xs font-bold uppercase">
+                    Buat Pengajuan Transfer Manual (Kode Unik 3 Digit)
+                  </h4>
+                  <select
+                    required
+                    value={manualStudentId}
+                    onChange={(e) => setManualStudentId(e.target.value)}
+                    className="w-full border border-black px-2 py-1 text-xs"
+                  >
+                    {students.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.fullName} ({s.nis})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={500}
+                    required
+                    value={manualAmount}
+                    onChange={(e) => setManualAmount(e.target.value)}
+                    className="w-full border border-black px-2 py-1 font-mono text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={manualNote}
+                    onChange={(e) => setManualNote(e.target.value)}
+                    placeholder="Catatan pengirim"
+                    className="w-full border border-black px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    Buat Kode Unik Manual
+                  </button>
+                </form>
+
+                <form onSubmit={handleImportMutations} className="space-y-2 border border-black p-3">
+                  <h4 className="border-b border-black pb-1 text-xs font-bold uppercase">
+                    Impor Mutasi Bank CSV (Cadangan)
+                  </h4>
+                  <textarea
+                    rows={4}
+                    value={mutationCsv}
+                    onChange={(e) => setMutationCsv(e.target.value)}
+                    className="w-full border border-black p-2 font-mono text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    Impor & Cocokkan Mutasi CSV
+                  </button>
+                  {mutations.length > 0 && (
+                    <p className="font-mono text-[11px]">
+                      Mutasi CSV tersimpan: {mutations.length} baris.
+                    </p>
+                  )}
+                </form>
+              </div>
             </div>
           )}
         </section>

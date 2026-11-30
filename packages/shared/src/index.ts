@@ -284,6 +284,151 @@ export const terminalSubmitPinSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(128).optional(),
 })
 
+export const BIOMETRIC_METHODS = ['WEBAUTHN_PASSKEY', 'RFID_NFC', 'FINGERPRINT_USB'] as const
+export type BiometricMethod = (typeof BIOMETRIC_METHODS)[number]
+
+export const BIOMETRIC_STATUSES = ['AKTIF', 'NONAKTIF'] as const
+export type BiometricStatus = (typeof BIOMETRIC_STATUSES)[number]
+
+export const enrollBiometricRequestSchema = z.object({
+  studentId: z.string().min(1),
+  method: z.enum(BIOMETRIC_METHODS),
+  label: z.string().trim().min(2).max(80),
+  credentialId: z.string().trim().min(4).max(512),
+  tokenSecret: z.string().trim().min(4).max(512).optional(),
+  publicKeySpkiBase64: z.string().trim().min(16).max(2048).optional(),
+  note: z.string().trim().max(300).optional(),
+})
+
+export const rejectBiometricRequestSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+})
+
+export const biometricChallengeSchema = z.object({
+  umkmId: z.string().min(1).optional(),
+})
+
+export const submitBiometricAuthSchema = z.object({
+  challengeId: z.string().min(1),
+  credentialId: z.string().trim().min(4).max(512),
+  tokenSecret: z.string().trim().min(4).max(512).optional(),
+  clientDataJsonBase64: z.string().trim().optional(),
+  authenticatorDataBase64: z.string().trim().optional(),
+  signatureBase64: z.string().trim().optional(),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
+})
+
+export const cashierBiometricCheckoutSchema = z.object({
+  umkmId: z.string().min(1),
+  studentId: z.string().min(1),
+  amountRupiah: z.number().int().min(500).max(5_000_000),
+  challengeId: z.string().min(1),
+  credentialId: z.string().trim().min(4).max(512),
+  tokenSecret: z.string().trim().min(4).max(512).optional(),
+  clientDataJsonBase64: z.string().trim().optional(),
+  authenticatorDataBase64: z.string().trim().optional(),
+  signatureBase64: z.string().trim().optional(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+})
+
+export const SETTLEMENT_CHANNELS = ['KAS_PONDOK', 'REKENING_BANK'] as const
+export type SettlementChannel = (typeof SETTLEMENT_CHANNELS)[number]
+
+export const SETTLEMENT_PICKUP_SCHEDULES = [
+  'AMBIL_SEKARANG_30_MENIT',
+  'TRANSFER_LANGSUNG',
+  'SORE_H_MINUS_1',
+  'JAM_LOKET_09',
+] as const
+export type SettlementPickupSchedule = (typeof SETTLEMENT_PICKUP_SCHEDULES)[number]
+
+export const SETTLEMENT_STATUSES = [
+  'MENUNGGU',
+  'SIAP_DIAMBIL',
+  'DISETUJUI',
+  'DITOLAK',
+  'KADALUWARSA',
+] as const
+export type SettlementStatus = (typeof SETTLEMENT_STATUSES)[number]
+
+export const createSettlementSchema = z.object({
+  umkmId: z.string().min(1),
+  amountRupiah: z.number().int().min(1000).max(500_000_000),
+  channel: z.enum(SETTLEMENT_CHANNELS),
+  pickupSchedule: z.enum(SETTLEMENT_PICKUP_SCHEDULES).optional(),
+  note: z.string().trim().max(300).optional(),
+})
+
+export const handoverSettlementSchema = z.object({
+  pickupCode: z.string().trim().max(20).optional(),
+  note: z.string().trim().max(200).optional(),
+})
+
+export const rejectSettlementSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+})
+
+export const closeShiftSchema = z.object({
+  umkmId: z.string().min(1),
+  actualCashRupiah: z.number().int().min(0).max(500_000_000),
+  note: z.string().trim().max(300).optional(),
+})
+
+export const WHATSAPP_OUTBOX_STATUSES = ['TERJADWAL', 'TERKIRIM_SIMULASI', 'GAGAL'] as const
+export type WhatsappOutboxStatus = (typeof WHATSAPP_OUTBOX_STATUSES)[number]
+
+export const createCollectiveFundSchema = z.object({
+  name: z.string().trim().min(3).max(100),
+  description: z.string().trim().min(3).max(300),
+  targetAmountPerStudentRupiah: z.number().int().min(0).max(50_000_000).optional(),
+  targetClassId: z.string().min(1).nullable().optional(),
+})
+
+export const collectiveContributionSchema = z.object({
+  source: z.enum(['KAS_PONDOK', 'REKENING_BANK', 'DOMPET_SANTRI']),
+  studentId: z.string().min(1).optional(),
+  amountRupiah: z.number().int().min(500).max(50_000_000),
+  note: z.string().trim().min(2).max(200),
+})
+
+export const collectivePinPaySchema = z.object({
+  studentId: z.string().min(1),
+  amountRupiah: z.number().int().min(500).max(50_000_000),
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN santri harus 4 digit angka'),
+  note: z.string().trim().max(200).optional(),
+})
+
+export const COLLECTIVE_WITHDRAWAL_STATUSES = [
+  'MENUNGGU_KEUANGAN',
+  'DICAIRKAN',
+  'SELESAI',
+  'DITOLAK',
+] as const
+export type CollectiveWithdrawalStatus = (typeof COLLECTIVE_WITHDRAWAL_STATUSES)[number]
+
+export const requestCollectiveWithdrawalSchema = z.object({
+  channel: z.enum(['KAS_PONDOK', 'REKENING_BANK']),
+  amountRupiah: z.number().int().min(1000).max(50_000_000),
+  recipientName: z.string().trim().min(2).max(100),
+  note: z.string().trim().min(2).max(200),
+  disburseImmediately: z.boolean().optional(),
+})
+
+export const rejectCollectiveWithdrawalSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+})
+
+export const collectiveAdvanceSchema = z.object({
+  channel: z.enum(['KAS_PONDOK', 'REKENING_BANK']),
+  amountRupiah: z.number().int().min(1000).max(50_000_000),
+  note: z.string().trim().min(3).max(200),
+})
+
+export const collectiveSettleSchema = z.object({
+  amountRupiah: z.number().int().min(1000).max(50_000_000),
+  note: z.string().trim().min(3).max(200),
+})
+
 export function formatRupiah(amount: number | bigint | string): string {
   const num = typeof amount === 'bigint' ? Number(amount) : Number(amount)
   if (!Number.isFinite(num)) return 'Rp 0'

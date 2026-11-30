@@ -6,6 +6,13 @@ import { ROLES_REQUIRING_2FA, type Role } from '@pondok/shared'
 export const SESSION_COOKIE_NAME = 'pondok_sid'
 export const DISPLAY_COOKIE_NAME = 'pondok_display_sid'
 
+export function isTotpRequiredInRuntime(): boolean {
+  const flag = process.env.ENABLE_TOTP_2FA?.trim().toLowerCase()
+  if (flag === 'true' || flag === '1') return true
+  if (flag === 'false' || flag === '0') return false
+  return process.env.NODE_ENV === 'production'
+}
+
 export interface AuthContext {
   user: UserRecord
   sessionId: string
@@ -131,7 +138,8 @@ export function resolveSession(req: FastifyRequest): AuthContext | null {
   const user = memoryStore.users.get(session.userId)
   if (!user || !user.isActive) return null
 
-  const totpPending = ROLES_REQUIRING_2FA.has(user.role) && !user.totpEnabled
+  const totpPending =
+    isTotpRequiredInRuntime() && ROLES_REQUIRING_2FA.has(user.role) && !user.totpEnabled
   return { user, sessionId: session.id, totpPending }
 }
 
@@ -207,7 +215,7 @@ export function toPublicUser(user: UserRecord) {
     fullName: user.fullName,
     role: user.role,
     totpEnabled: user.totpEnabled,
-    requires2fa: ROLES_REQUIRING_2FA.has(user.role),
+    requires2fa: isTotpRequiredInRuntime() && ROLES_REQUIRING_2FA.has(user.role),
     assignedClassIds: user.assignedClassIds,
     isActive: user.isActive,
     createdAt: user.createdAt,

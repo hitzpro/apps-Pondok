@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
-import { formatWib, type PinRequestKind, type PinResetStatus } from '@pondok/shared'
+import {
+  formatWib,
+  type BiometricMethod,
+  type PinRequestKind,
+  type PinResetStatus,
+} from '@pondok/shared'
 import { apiFetch, type PublicUser } from '../api.ts'
+import { isWebAuthnSupported, registerStudentPasskey } from '../biometric.ts'
 import { isSafeStudentImageUrl } from '../photo.ts'
 
 interface StudentPinRow {
@@ -38,6 +44,43 @@ interface PinResetRequestRow {
   decidedAt: string | null
 }
 
+interface StudentBiometricRow {
+  id: string
+  studentId: string
+  studentName: string
+  studentNis: string
+  className: string
+  method: BiometricMethod
+  label: string
+  credentialId: string
+  failedAttempts: number
+  isLocked: boolean
+  status: 'AKTIF' | 'NONAKTIF'
+  enrolledByName: string
+  confirmedByName: string
+  lastUsedAt: string | null
+  createdAt: string
+}
+
+interface BiometricEnrollReqRow {
+  id: string
+  studentId: string
+  studentName: string
+  studentNis: string
+  studentPhotoUrl: string
+  className: string
+  method: BiometricMethod
+  label: string
+  credentialId: string
+  note: string | null
+  status: PinResetStatus
+  requestedByUserId: string
+  requestedByName: string
+  confirmedByName: string | null
+  rejectionReason: string | null
+  createdAt: string
+}
+
 const PIN_ROWS_PER_PAGE = 10
 
 export function PinPanel({ user }: { user: PublicUser }) {
@@ -71,24 +114,42 @@ export function PinPanel({ user }: { user: PublicUser }) {
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
+  // Biometrik & Kartu NFC Santri
+  const [bioCreds, setBioCreds] = useState<StudentBiometricRow[]>([])
+  const [bioRequests, setBioRequests] = useState<BiometricEnrollReqRow[]>([])
+  const [bioStudent, setBioStudent] = useState<StudentPinRow | null>(null)
+  const [bioMethod, setBioMethod] = useState<BiometricMethod>('RFID_NFC')
+  const [bioLabel, setBioLabel] = useState('Kartu Santri / Sidik Jari')
+  const [bioTokenInput, setBioTokenInput] = useState('')
+  const [bioNote, setBioNote] = useState('')
+  const [submittingBio, setSubmittingBio] = useState(false)
+
   const canIssueInitialLoket = user.role === 'ADMIN_KEUANGAN' || user.role === 'STAF_KEUANGAN'
   const canSubmitByStudentViaUstadz = user.role === 'WALI_KELAS' || user.role === 'ADMIN_KEUANGAN'
   const canConfirmRequest = user.role === 'STAF_KEUANGAN' || user.role === 'ADMIN_KEUANGAN'
 
   async function load() {
     try {
-      const data = await apiFetch<{
-        students: StudentPinRow[]
-        resetRequests: PinResetRequestRow[]
-        notifications: PinResetRequestRow[]
-        unreadCount: number
-      }>('/api/pins')
+      const [data, bioData] = await Promise.all([
+        apiFetch<{
+          students: StudentPinRow[]
+          resetRequests: PinResetRequestRow[]
+          notifications: PinResetRequestRow[]
+          unreadCount: number
+        }>('/api/pins'),
+        apiFetch<{
+          credentials: StudentBiometricRow[]
+          enrollRequests: BiometricEnrollReqRow[]
+        }>('/api/biometrics').catch(() => ({ credentials: [], enrollRequests: [] })),
+      ])
       setStudents(data.students)
       setRequests(data.resetRequests)
       setNotifications(data.notifications ?? [])
       setUnreadCount(data.unreadCount ?? 0)
+      setBioCreds(bioData.credentials)
+      setBioRequests(bioData.enrollRequests)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Gagal memuat data PIN santri')
+      setErr(e instanceof Error ? e.message : 'Gagal memuat data PIN & biometrik santri')
     }
   }
 
@@ -253,6 +314,104 @@ export function PinPanel({ user }: { user: PublicUser }) {
       await load()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal menolak pengajuan PIN')
+    }
+  }
+
+  async function handleEnrollBiometric(e: React.FormEvent) {
+    e.preventDefault()
+    if (!bioStudent) return
+    setMsg(null)
+    setErr(null)
+    setSubmittingBio(true)
+    try {
+      if (bioMethod === 'WEBAUTHN_PASSKEY') {
+        const reg = await registerStudentPasskey({
+          studentId: bioStudent.studentId,
+          studentName: bioStudent.fullName,
+          nis: bioStudent.nis,
+        })
+        await apiFetch('/api/biometrics/enroll-requests', {
+          method: 'POST',
+          body: JSON.stringify({
+            studentId: bioStudent.studentId,
+            method: 'WEBAUTHN_PASSKEY',
+            label: bioLabel.trim() || 'Passkey Sidik Jari/Wajah',
+            credentialId: reg.credentialId,
+            publicKeySpkiBase64: reg.publicKeySpkiBase64,
+            note: bioNote.trim() || undefined,
+          }),
+        })
+      } else {
+        const token = bioTokenInput.trim()
+        if (token.length < 4) {
+          throw new Error('Tempelkan kartu NFC atau isi ID scanner minimal 4 karakter.')
+        }
+        const credId = `${bioMethod.toLowerCase()}_${bioStudent.nis}_${Date.now()}`
+        await apiFetch('/api/biometrics/enroll-requests', {
+          method: 'POST',
+          body: JSON.stringify({
+            studentId: bioStudent.studentId,
+            method: bioMethod,
+            label: bioLabel.trim() || bioMethod,
+            credentialId: credId,
+            tokenSecret: token,
+            note: bioNote.trim() || undefined,
+          }),
+        })
+      }
+      setMsg(
+        `Pengajuan biometrik (${bioMethod}) untuk ${bioStudent.fullName} terkirim ke antrean verifikasi Staf Keuangan.`,
+      )
+      setBioStudent(null)
+      setBioTokenInput('')
+      setBioNote('')
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal mendaftarkan biometrik')
+    } finally {
+      setSubmittingBio(false)
+    }
+  }
+
+  async function handleConfirmBioRequest(id: string) {
+    setMsg(null)
+    setErr(null)
+    try {
+      await apiFetch(`/api/biometrics/enroll-requests/${id}/confirm`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      setMsg('Biometrik santri aktif dikonfirmasi dan siap dipakai di kasir UMKM / Layar Santri.')
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal mengonfirmasi biometrik')
+    }
+  }
+
+  async function handleRejectBioRequest(id: string) {
+    setMsg(null)
+    setErr(null)
+    try {
+      await apiFetch(`/api/biometrics/enroll-requests/${id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Ditolak saat verifikasi biometrik keuangan' }),
+      })
+      setMsg('Pengajuan biometrik ditolak.')
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal menolak pengajuan biometrik')
+    }
+  }
+
+  async function handleRevokeBiometric(id: string) {
+    setMsg(null)
+    setErr(null)
+    try {
+      await apiFetch(`/api/biometrics/${id}/revoke`, { method: 'POST', body: JSON.stringify({}) })
+      setMsg('Biometrik / kartu NFC santri dinonaktifkan.')
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal menonaktifkan biometrik')
     }
   }
 
@@ -806,6 +965,21 @@ export function PinPanel({ user }: { user: PublicUser }) {
                               : 'Ajukan PIN Baru oleh Santri'}
                           </button>
                         )}
+                      {canSubmitByStudentViaUstadz && s.studentStatus === 'AKTIF' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBioStudent(s)
+                            setBioMethod(isWebAuthnSupported() ? 'WEBAUTHN_PASSKEY' : 'RFID_NFC')
+                            setBioLabel(isWebAuthnSupported() ? 'Sidik Jari / Passkey' : 'Kartu NFC Santri')
+                            setBioTokenInput('')
+                            setErr(null)
+                          }}
+                          className="border border-black bg-white px-2.5 py-1 text-[11px] font-bold hover:bg-neutral-200"
+                        >
+                          + Biometrik / NFC
+                        </button>
+                      )}
                       {canIssueInitialLoket &&
                         s.pinStatus === 'BELUM_ADA' &&
                         s.studentStatus === 'AKTIF' && (
@@ -903,6 +1077,225 @@ export function PinPanel({ user }: { user: PublicUser }) {
                     )}
                   </td>
                   <td className="p-2 font-mono text-[11px]">{r.confirmedByName ?? '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Form Pendaftaran Biometrik / Kartu NFC (Langkah 1 Ustadz/Admin) */}
+      {bioStudent && (
+        <section className="border-4 border-black bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">
+            <div>
+              <span className="border border-black bg-black px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                PENDAFTARAN BIOMETRIK / KARTU NFC
+              </span>
+              <h3 className="mt-1 text-base font-bold uppercase">
+                {bioStudent.fullName} ({bioStudent.className} · NIS {bioStudent.nis})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBioStudent(null)}
+              className="border border-black px-3 py-1 text-xs font-bold hover:bg-neutral-200"
+            >
+              Tutup
+            </button>
+          </div>
+
+          <form onSubmit={handleEnrollBiometric} className="grid gap-3 md:grid-cols-2 text-xs">
+            <div>
+              <label className="block font-bold uppercase">Metode Biometrik / Kartu</label>
+              <select
+                value={bioMethod}
+                onChange={(e) => setBioMethod(e.target.value as BiometricMethod)}
+                className="mt-1 w-full border border-black bg-white px-2 py-1.5 text-xs"
+              >
+                <option value="RFID_NFC">Kartu RFID / NFC Santri (Tap Scanner)</option>
+                <option value="FINGERPRINT_USB">Scanner Sidik Jari USB (Meja Kasir)</option>
+                <option value="WEBAUTHN_PASSKEY">
+                  Passkey / Sidik Jari Perangkat (Windows Hello / TouchID / Android)
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold uppercase">Label Perangkat / Kartu</label>
+              <input
+                type="text"
+                required
+                value={bioLabel}
+                onChange={(e) => setBioLabel(e.target.value)}
+                placeholder="Misal: Kartu Santri #1 atau Jari Telunjuk Kanan"
+                className="mt-1 w-full border border-black px-2 py-1.5 text-xs"
+              />
+            </div>
+
+            {bioMethod !== 'WEBAUTHN_PASSKEY' ? (
+              <div>
+                <label className="block font-bold uppercase">
+                  Scan / Ketik ID Kartu NFC atau Token Sidik Jari USB
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={bioTokenInput}
+                  onChange={(e) => setBioTokenInput(e.target.value)}
+                  placeholder="Tempelkan kartu atau scan jari di reader..."
+                  className="mt-1 w-full border border-black px-2 py-1.5 font-mono text-xs"
+                />
+              </div>
+            ) : (
+              <div className="border border-black bg-neutral-100 p-2">
+                {isWebAuthnSupported()
+                  ? 'Siap mendaftarkan sensor sidik jari/wajah perangkat ini. Klik tombol di bawah lalu santri menempelkan jarinya.'
+                  : 'Perangkat/browser ini tidak mendukung WebAuthn Passkey. Pilih Kartu RFID/NFC atau USB Scanner.'}
+              </div>
+            )}
+
+            <div>
+              <label className="block font-bold uppercase">Catatan (Opsional)</label>
+              <input
+                type="text"
+                value={bioNote}
+                onChange={(e) => setBioNote(e.target.value)}
+                placeholder="Misal: Opsi cadangan jika santri lupa PIN"
+                className="mt-1 w-full border border-black px-2 py-1.5 text-xs"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <button
+                type="submit"
+                disabled={
+                  submittingBio || (bioMethod === 'WEBAUTHN_PASSKEY' && !isWebAuthnSupported())
+                }
+                className="border border-black bg-black px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {submittingBio
+                  ? 'Memproses...'
+                  : 'Daftarkan Biometrik & Kirim ke Verifikasi Keuangan'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Antrean & Daftar Biometrik / Kartu NFC Santri */}
+      <section className="border border-black p-4 space-y-4">
+        <h3 className="border-b border-black pb-2 text-sm font-bold uppercase">
+          Opsi Biometrik & Kartu NFC Santri ({bioCreds.filter((b) => b.status === 'AKTIF').length}{' '}
+          Aktif · {bioRequests.filter((r) => r.status === 'MENUNGGU').length} Menunggu)
+        </h3>
+
+        {bioRequests.some((r) => r.status === 'MENUNGGU') && (
+          <div className="overflow-x-auto">
+            <div className="mb-1 text-xs font-bold uppercase">
+              Antrean Konfirmasi Biometrik (Wajib 2 Orang):
+            </div>
+            <table className="w-full border-collapse border border-black text-xs">
+              <thead>
+                <tr className="border-b border-black bg-neutral-100">
+                  <th className="border-r border-black p-2 text-left">Santri</th>
+                  <th className="border-r border-black p-2 text-left">Metode & Label</th>
+                  <th className="border-r border-black p-2 text-left">Didaftarkan Oleh</th>
+                  <th className="p-2 text-left">Konfirmasi Keuangan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bioRequests
+                  .filter((r) => r.status === 'MENUNGGU')
+                  .map((r) => (
+                    <tr key={r.id} className="border-b border-black">
+                      <td className="border-r border-black p-2">
+                        <strong>{r.studentName}</strong> ({r.studentNis}) · {r.className}
+                      </td>
+                      <td className="border-r border-black p-2 font-mono">
+                        {r.method} — {r.label}
+                      </td>
+                      <td className="border-r border-black p-2">{r.requestedByName}</td>
+                      <td className="p-2">
+                        {canConfirmRequest ? (
+                          r.requestedByUserId === user.id ? (
+                            <span className="font-mono text-[11px]">Menunggu staf/admin kedua</span>
+                          ) : (
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmBioRequest(r.id)}
+                                className="border border-black bg-black px-2.5 py-1 text-[11px] font-bold text-white"
+                              >
+                                Konfirmasi Aktif
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRejectBioRequest(r.id)}
+                                className="border border-black px-2 py-1 text-[11px] font-bold"
+                              >
+                                Tolak
+                              </button>
+                            </div>
+                          )
+                        ) : (
+                          <span className="font-mono text-[11px]">Menunggu verifikasi Keuangan</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse border border-black text-xs">
+            <thead>
+              <tr className="border-b border-black bg-neutral-100">
+                <th className="border-r border-black p-2 text-left">Santri</th>
+                <th className="border-r border-black p-2 text-left">Metode</th>
+                <th className="border-r border-black p-2 text-left">Label</th>
+                <th className="border-r border-black p-2 text-left">Status</th>
+                <th className="border-r border-black p-2 text-left">Disetujui Oleh</th>
+                <th className="p-2 text-left">Tindakan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bioCreds.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="p-3 text-center">
+                    Belum ada kredensial biometrik / kartu NFC terdaftar. Klik tombol + Biometrik /
+                    NFC pada daftar santri di atas.
+                  </td>
+                </tr>
+              )}
+              {bioCreds.map((b) => (
+                <tr key={b.id} className="border-b border-black">
+                  <td className="border-r border-black p-2">
+                    <strong>{b.studentName}</strong> ({b.studentNis}) · {b.className}
+                  </td>
+                  <td className="border-r border-black p-2 font-mono">{b.method}</td>
+                  <td className="border-r border-black p-2">{b.label}</td>
+                  <td className="border-r border-black p-2 font-mono font-bold">
+                    {b.status}
+                    {b.isLocked ? ' (BEKU 3x)' : ''}
+                  </td>
+                  <td className="border-r border-black p-2">
+                    {b.enrolledByName} → {b.confirmedByName}
+                  </td>
+                  <td className="p-2">
+                    {b.status === 'AKTIF' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeBiometric(b.id)}
+                        className="border border-black px-2 py-0.5 text-[11px] font-bold hover:bg-neutral-200"
+                      >
+                        Nonaktifkan
+                      </button>
+                    ) : (
+                      <span className="font-mono text-[11px]">Nonaktif</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

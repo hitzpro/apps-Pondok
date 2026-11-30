@@ -19,6 +19,7 @@ export interface TotpSetupInfo {
 
 export interface AuthStatusResponse {
   bootstrapped: boolean
+  totpRequired?: boolean
   user: PublicUser | null
   totpPending: boolean
   totpSetup: TotpSetupInfo | null

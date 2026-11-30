@@ -20,6 +20,7 @@ import {
 import {
   clearSessionCookie,
   getClientTerminal,
+  isTotpRequiredInRuntime,
   requireAuth,
   requireRoles,
   resolveSession,
@@ -53,8 +54,10 @@ export async function registerAuthRoutes(api: FastifyInstance) {
   api.get('/auth/status', async (req) => {
     const bootstrapped = hasHumanUsers()
     const ctx = resolveSession(req)
+    const totpRequired = isTotpRequiredInRuntime()
     return {
       bootstrapped,
+      totpRequired,
       user: ctx ? toPublicUser(ctx.user) : null,
       totpPending: ctx?.totpPending ?? false,
       totpSetup:
@@ -123,9 +126,10 @@ export async function registerAuthRoutes(api: FastifyInstance) {
     })
 
     setSessionCookie(req, reply, rawToken)
+    const totpPending = isTotpRequiredInRuntime()
     return {
       user: toPublicUser(user),
-      totpPending: true,
+      totpPending,
       totpSetup: {
         secret: totpSecret,
         otpauthUri: buildTotpUri(totpSecret, user.username),
@@ -200,7 +204,8 @@ export async function registerAuthRoutes(api: FastifyInstance) {
       return reply.code(401).send({ error: 'Username atau password salah' })
     }
 
-    if (ROLES_REQUIRING_2FA.has(user.role) && user.totpEnabled) {
+    const totpRequired = isTotpRequiredInRuntime()
+    if (totpRequired && ROLES_REQUIRING_2FA.has(user.role) && user.totpEnabled) {
       if (!totpCode || !user.totpSecret || !verifyTotpCode(user.totpSecret, totpCode)) {
         memoryStore.appendAudit({
           actorUserId: user.id,
@@ -238,7 +243,7 @@ export async function registerAuthRoutes(api: FastifyInstance) {
       createdAt: now,
     })
 
-    const totpPending = ROLES_REQUIRING_2FA.has(user.role) && !user.totpEnabled
+    const totpPending = totpRequired && ROLES_REQUIRING_2FA.has(user.role) && !user.totpEnabled
 
     memoryStore.appendAudit({
       actorUserId: user.id,

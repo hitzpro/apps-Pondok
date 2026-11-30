@@ -9,9 +9,21 @@ import { UsersPanel } from './components/UsersPanel.tsx'
 import { AuditPanel } from './components/AuditPanel.tsx'
 import { PosPanel } from './components/PosPanel.tsx'
 import { PinPanel } from './components/PinPanel.tsx'
+import { SettlementPanel } from './components/SettlementPanel.tsx'
+import { KegiatanWaPanel } from './components/KegiatanWaPanel.tsx'
 import { StudentDisplayScreen } from './components/StudentDisplayScreen.tsx'
 
-type TabId = 'ringkasan' | 'master' | 'topup' | 'pos' | 'pin' | 'ledger' | 'users' | 'audit'
+type TabId =
+  | 'ringkasan'
+  | 'master'
+  | 'topup'
+  | 'pos'
+  | 'pin'
+  | 'settlement'
+  | 'kegiatan'
+  | 'ledger'
+  | 'users'
+  | 'audit'
 
 export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname)
@@ -186,7 +198,7 @@ export default function App() {
     },
     {
       id: 'topup',
-      label: '3. Top-Up & Simulasi VA',
+      label: '3. Top-Up Loket (Tunai)',
       visible:
         user.role === 'ADMIN_KEUANGAN' ||
         user.role === 'STAF_KEUANGAN' ||
@@ -203,7 +215,25 @@ export default function App() {
     },
     {
       id: 'pin',
-      label: '5. PIN Santri',
+      label: '5. PIN & Biometrik',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'WALI_KELAS' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'settlement',
+      label: '6. Settlement UMKM',
+      visible:
+        user.role === 'UMKM' ||
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'kegiatan',
+      label: '7. Kegiatan & WA',
       visible:
         user.role === 'ADMIN_KEUANGAN' ||
         user.role === 'STAF_KEUANGAN' ||
@@ -212,7 +242,7 @@ export default function App() {
     },
     {
       id: 'ledger',
-      label: '6. Ledger & Jurnal',
+      label: '8. Ledger & Jurnal',
       visible:
         user.role === 'ADMIN_KEUANGAN' ||
         user.role === 'STAF_KEUANGAN' ||
@@ -220,7 +250,7 @@ export default function App() {
     },
     {
       id: 'users',
-      label: '7. Pengguna & RBAC',
+      label: '9. Pengguna & RBAC',
       visible:
         user.role === 'ADMIN_KEUANGAN' ||
         user.role === 'PIMPINAN' ||
@@ -228,7 +258,7 @@ export default function App() {
     },
     {
       id: 'audit',
-      label: '8. Audit Log',
+      label: '10. Audit Log',
       visible:
         user.role === 'ADMIN_KEUANGAN' ||
         user.role === 'PIMPINAN' ||
@@ -245,7 +275,7 @@ export default function App() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold tracking-tight uppercase">
-              Pondok TRX — Fase 1 & 2 (Wireframe)
+              Pondok TRX — Fase 1–3 (Wireframe)
             </h1>
             <p className="font-mono text-xs">
               API: {apiHealth} | DB: {dbHealth}
@@ -297,6 +327,8 @@ export default function App() {
         {effectiveTab === 'topup' && <TopupPanel user={user} />}
         {effectiveTab === 'pos' && <PosPanel user={user} onNavigateRoute={navigateTo} />}
         {effectiveTab === 'pin' && <PinPanel user={user} />}
+        {effectiveTab === 'settlement' && <SettlementPanel user={user} />}
+        {effectiveTab === 'kegiatan' && <KegiatanWaPanel user={user} />}
         {effectiveTab === 'ledger' && <LedgerPanel user={user} />}
         {effectiveTab === 'users' && <UsersPanel user={user} />}
         {effectiveTab === 'audit' && <AuditPanel user={user} />}

@@ -202,20 +202,26 @@ export function AuthGate({ status, apiHealth, dbHealth, onAuthenticated }: AuthG
                 className="mt-1 w-full border border-black px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold uppercase">
-                Kode 2FA TOTP (Wajib jika peran keuangan/operator & sudah aktif)
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value)}
-                placeholder="6 digit (kosongkan jika bukan peran 2FA)"
-                className="mt-1 w-full border border-black px-3 py-2 font-mono text-sm"
-              />
-            </div>
+            {status.totpRequired !== false ? (
+              <div>
+                <label className="block text-xs font-bold uppercase">
+                  Kode 2FA TOTP (Wajib jika peran keuangan/operator & sudah aktif)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="6 digit (kosongkan jika bukan peran 2FA)"
+                  className="mt-1 w-full border border-black px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            ) : (
+              <div className="border border-black bg-neutral-100 p-2 text-xs">
+                Mode Lokal: Verifikasi Google Authenticator (2FA TOTP) sedang disimpan / dinonaktifkan sementara agar login lebih praktis.
+              </div>
+            )}
             <button
               type="submit"
               disabled={busy}

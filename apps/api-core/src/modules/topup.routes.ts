@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { memoryStore } from '@pondok/db'
 import {
+  enqueueWhatsappMessage,
   parseBankMutationCsv,
   postJournal,
   processBankVaWebhook,
@@ -12,6 +13,7 @@ import {
   bankVaWebhookSchema,
   createTopupSchema,
   csvImportSchema,
+  formatRupiah,
   rejectTopupSchema,
   simulateVaTopupSchema,
   verifyTopupSchema,
@@ -144,6 +146,12 @@ export async function registerTopupRoutes(api: FastifyInstance) {
         })
         journalId = journal.id
         receiptNo = formatReceiptNo()
+        const acc = memoryStore.ledgerAccounts.get(student.ledgerAccountId)
+        enqueueWhatsappMessage(memoryStore, {
+          studentId: student.id,
+          eventType: 'TOPUP_TUNAI_MASUK',
+          messageText: `[Pondok TRX] Assalamu'alaikum, top-up tunai loket untuk ananda ${student.fullName} sebesar ${formatRupiah(amountBig)} telah diterima. Saldo saat ini: ${formatRupiah(acc?.balanceRupiah ?? 0n)}. Kwitansi: ${receiptNo}.`,
+        })
       }
 
       const record = {
@@ -305,6 +313,13 @@ export async function registerTopupRoutes(api: FastifyInstance) {
     if (parsed.data.bankMutationRef) {
       topup.bankMutationRef = parsed.data.bankMutationRef
     }
+
+    const accAfter = memoryStore.ledgerAccounts.get(student.ledgerAccountId)
+    enqueueWhatsappMessage(memoryStore, {
+      studentId: student.id,
+      eventType: 'TOPUP_TERVERIFIKASI',
+      messageText: `[Pondok TRX] Assalamu'alaikum, top-up ${topup.type} ananda ${student.fullName} sebesar ${formatRupiah(creditAmount)} telah diverifikasi. Saldo saat ini: ${formatRupiah(accAfter?.balanceRupiah ?? 0n)}. Kwitansi: ${topup.receiptNo}.`,
+    })
 
     memoryStore.appendAudit({
       actorUserId: ctx.user.id,

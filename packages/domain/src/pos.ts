@@ -5,8 +5,10 @@ import type {
   TopupRecord,
   UmkmTransactionRecord,
 } from '@pondok/db'
-import { getWibDateKey, type SimulatedBank } from '@pondok/shared'
+import { formatRupiah, getWibDateKey, type SimulatedBank } from '@pondok/shared'
+import { verifyStudentBiometricCredential } from './biometric'
 import { postJournal } from './ledger'
+import { enqueueWhatsappMessage } from './phase3'
 import { verifyStudentPin } from './pin'
 
 const RUNTIME_BANK_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex')
@@ -180,6 +182,13 @@ export function processBankVaWebhook(
     processedAt: now,
   })
 
+  const studentAccAfter = store.ledgerAccounts.get(student.ledgerAccountId)
+  enqueueWhatsappMessage(store, {
+    studentId: student.id,
+    eventType: 'TOPUP_VA_MASUK',
+    messageText: `[Pondok TRX] Assalamu'alaikum, dana top-up VA ${input.bankCode} sebesar ${formatRupiah(input.amountRupiah)} untuk ananda ${student.fullName} telah masuk. Saldo saat ini: ${formatRupiah(studentAccAfter?.balanceRupiah ?? 0n)}.`,
+  })
+
   return { deduplicated: false, topup, webhookStatus: 'SETTLEMENT' }
 }
 
@@ -300,6 +309,122 @@ export function executeUmkmPurchase(
   // PIN benar -> reset hitungan salah
   pinRecord.failedAttempts = 0
 
+  return finalizeAuthorizedUmkmPurchase(store, {
+    umkmId: umkm.id,
+    studentId: student.id,
+    amountRupiah: input.amountRupiah,
+    itemNote: input.itemNote,
+    cashierUserId: input.cashierUserId,
+    idempotencyKey: input.idempotencyKey,
+    authMethodLabel: 'PIN 4-Digit',
+    now: input.now,
+  })
+}
+
+export function executeUmkmBiometricPurchase(
+  store: InMemoryPondokStore,
+  input: {
+    terminalId: string
+    umkmId: string
+    studentId: string
+    amountRupiah: bigint
+    challengeId: string
+    credentialId: string
+    tokenSecret?: string
+    clientDataJsonBase64?: string
+    authenticatorDataBase64?: string
+    signatureBase64?: string
+    itemNote?: string
+    cashierUserId: string
+    idempotencyKey: string
+    now?: Date
+  },
+): PosCheckoutResult {
+  const existingTx = Array.from(store.umkmTransactions.values()).find(
+    (t) => t.idempotencyKey === input.idempotencyKey,
+  )
+  if (existingTx) {
+    const student = store.students.get(existingTx.studentId)
+    const acc = student ? store.ledgerAccounts.get(student.ledgerAccountId) : undefined
+    const spent = getStudentDailySpentWib(store, existingTx.studentId, input.now)
+    const remainingLimit =
+      student && student.dailyLimitRupiah > spent ? student.dailyLimitRupiah - spent : 0n
+    return {
+      deduplicated: true,
+      transaction: existingTx,
+      remainingBalanceRupiah: acc?.balanceRupiah ?? 0n,
+      remainingDailyLimitRupiah: remainingLimit,
+    }
+  }
+
+  const umkm = store.umkmMerchants.get(input.umkmId)
+  if (!umkm) {
+    throw new PosDomainError('Unit UMKM tidak ditemukan', 404, 'UMKM_NOT_FOUND')
+  }
+  const student = store.students.get(input.studentId)
+  if (!student) {
+    throw new PosDomainError('Santri tidak ditemukan', 404, 'STUDENT_NOT_FOUND')
+  }
+  if (student.status !== 'AKTIF') {
+    throw new PosDomainError(
+      `Santri berstatus ${student.status}, transaksi diblokir`,
+      400,
+      'STUDENT_INACTIVE',
+    )
+  }
+  if (input.amountRupiah <= 0n) {
+    throw new PosDomainError('Nominal transaksi harus lebih dari Rp 0', 400, 'INVALID_AMOUNT')
+  }
+
+  let verifiedMethod: string
+  try {
+    const res = verifyStudentBiometricCredential(store, {
+      terminalId: input.terminalId,
+      studentId: student.id,
+      challengeId: input.challengeId,
+      credentialId: input.credentialId,
+      tokenSecret: input.tokenSecret,
+      clientDataJsonBase64: input.clientDataJsonBase64,
+      authenticatorDataBase64: input.authenticatorDataBase64,
+      signatureBase64: input.signatureBase64,
+    })
+    verifiedMethod = res.biometric.method
+  } catch (e) {
+    throw new PosDomainError(
+      e instanceof Error ? e.message : 'Verifikasi biometrik gagal',
+      401,
+      'BIOMETRIC_INVALID',
+    )
+  }
+
+  return finalizeAuthorizedUmkmPurchase(store, {
+    umkmId: umkm.id,
+    studentId: student.id,
+    amountRupiah: input.amountRupiah,
+    itemNote: input.itemNote,
+    cashierUserId: input.cashierUserId,
+    idempotencyKey: input.idempotencyKey,
+    authMethodLabel: `Biometrik (${verifiedMethod})`,
+    now: input.now,
+  })
+}
+
+function finalizeAuthorizedUmkmPurchase(
+  store: InMemoryPondokStore,
+  input: {
+    umkmId: string
+    studentId: string
+    amountRupiah: bigint
+    itemNote?: string
+    cashierUserId: string
+    idempotencyKey: string
+    authMethodLabel: string
+    now?: Date
+  },
+): PosCheckoutResult {
+  const umkm = store.umkmMerchants.get(input.umkmId)!
+  const student = store.students.get(input.studentId)!
+
   const nowDate = input.now ?? new Date()
   const spentToday = getStudentDailySpentWib(store, student.id, nowDate)
   if (spentToday + input.amountRupiah > student.dailyLimitRupiah) {
@@ -322,7 +447,7 @@ export function executeUmkmPurchase(
     idempotencyKey: `jrn_pos_${input.idempotencyKey}`,
     referenceType: 'UMKM_POS',
     referenceId: txId,
-    description: `Belanja ${umkm.name} — ${student.fullName} (${student.nis})`,
+    description: `Belanja ${umkm.name} — ${student.fullName} (${student.nis}) [${input.authMethodLabel}]`,
     reason: input.itemNote ?? null,
     createdByUserId: input.cashierUserId,
     entries: [
@@ -358,6 +483,14 @@ export function executeUmkmPurchase(
   const newSpentToday = spentToday + input.amountRupiah
   const remainingDailyLimitRupiah =
     student.dailyLimitRupiah > newSpentToday ? student.dailyLimitRupiah - newSpentToday : 0n
+
+  if (input.amountRupiah > store.policy.largeTransactionThresholdRupiah) {
+    enqueueWhatsappMessage(store, {
+      studentId: student.id,
+      eventType: 'TRANSAKSI_BESAR',
+      messageText: `[Pondok TRX] Info transaksi besar: ananda ${student.fullName} berbelanja di ${umkm.name} sebesar ${formatRupiah(input.amountRupiah)} (${input.authMethodLabel}). Sisa saldo: ${formatRupiah(studentAcc.balanceRupiah)}. Struk: ${receiptNo}.`,
+    })
+  }
 
   return {
     deduplicated: false,

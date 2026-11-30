@@ -8,6 +8,8 @@ import { registerTopupRoutes } from './modules/topup.routes'
 import { registerAuditRoutes } from './modules/audit.routes'
 import { registerPinRoutes } from './modules/pin.routes'
 import { registerPosRoutes } from './modules/pos.routes'
+import { registerBiometricRoutes } from './modules/biometric.routes'
+import { registerPhase3Routes } from './modules/phase3.routes'
 
 export async function buildApp(options?: { logger?: boolean | object }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -42,6 +44,8 @@ export async function buildApp(options?: { logger?: boolean | object }): Promise
       await registerTopupRoutes(api)
       await registerPinRoutes(api)
       await registerPosRoutes(api)
+      await registerBiometricRoutes(api)
+      await registerPhase3Routes(api)
       await registerAuditRoutes(api)
     },
     { prefix: '/api' },

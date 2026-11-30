@@ -1,27 +1,306 @@
 import { useEffect, useState } from 'react'
+import { apiFetch, type AuthStatusResponse } from './api.ts'
+import { AuthGate } from './components/AuthGate.tsx'
+import { RingkasanPanel } from './components/RingkasanPanel.tsx'
+import { MasterPanel } from './components/MasterPanel.tsx'
+import { TopupPanel } from './components/TopupPanel.tsx'
+import { LedgerPanel } from './components/LedgerPanel.tsx'
+import { UsersPanel } from './components/UsersPanel.tsx'
+import { AuditPanel } from './components/AuditPanel.tsx'
+import { PosPanel } from './components/PosPanel.tsx'
+import { PinPanel } from './components/PinPanel.tsx'
+import { StudentDisplayScreen } from './components/StudentDisplayScreen.tsx'
 
-type Health = { status: string; db?: string }
+type TabId = 'ringkasan' | 'master' | 'topup' | 'pos' | 'pin' | 'ledger' | 'users' | 'audit'
 
 export default function App() {
-  const [api, setApi] = useState<Health | null>(null)
-  const [db, setDb] = useState<Health | null>(null)
+  const [pathname, setPathname] = useState(() => window.location.pathname)
+  const [apiHealth, setApiHealth] = useState('...')
+  const [dbHealth, setDbHealth] = useState('...')
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<TabId>('ringkasan')
+  const [refreshTick, setRefreshTick] = useState(0)
 
   useEffect(() => {
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then(setApi)
-      .catch(() => setApi({ status: 'error' }))
-    fetch('/api/health/db')
-      .then((r) => r.json())
-      .then(setDb)
-      .catch(() => setDb({ status: 'error' }))
+    const onPopState = () => setPathname(window.location.pathname)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
+  function navigateTo(nextPath: '/' | '/kasir') {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath)
+      setPathname(nextPath)
+    }
+  }
+
+  async function loadStatus() {
+    if (pathname === '/layar-santri') return
+    setLoadError(null)
+    try {
+      const [hApi, hDb, auth] = await Promise.all([
+        apiFetch<{ status: string }>('/api/health').catch(() => ({ status: 'error' })),
+        apiFetch<{ status: string; db?: string }>('/api/health/db').catch(() => ({
+          status: 'error',
+          db: 'error',
+        })),
+        apiFetch<AuthStatusResponse>('/api/auth/status'),
+      ])
+      setApiHealth(hApi.status)
+      setDbHealth(hDb.db ?? hDb.status)
+      setAuthStatus(auth)
+    } catch (err) {
+      setApiHealth('error')
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Tidak dapat terhubung ke server API (apps/api-core)',
+      )
+    }
+  }
+
+  useEffect(() => {
+    void loadStatus()
+  }, [refreshTick, pathname])
+
+  // Rute terpisah /layar-santri: perangkat pembeli (komputer/iPad) terhubung via PIN 6-digit
+  if (pathname === '/layar-santri') {
+    return <StudentDisplayScreen />
+  }
+
+  async function handleLogout() {
+    await apiFetch('/api/auth/logout', { method: 'POST' })
+    setActiveTab('ringkasan')
+    navigateTo('/')
+    setRefreshTick((t) => t + 1)
+  }
+
+  if (loadError && !authStatus) {
+    return (
+      <main className="min-h-screen bg-white p-8 text-black">
+        <div className="mx-auto max-w-md border border-black p-6 space-y-3">
+          <h1 className="text-base font-bold uppercase">PONDOK TRX — KONEKSI API GAGAL</h1>
+          <p className="border border-black bg-neutral-100 p-3 font-mono text-xs">{loadError}</p>
+          <p className="text-xs">
+            Pastikan server backend <code>apps/api-core</code> berjalan di port <code>3100</code>.
+          </p>
+          <button
+            type="button"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            className="border border-black bg-black px-4 py-2 text-xs font-bold text-white"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      </main>
+    )
+  }
+
+  if (!authStatus) {
+    return (
+      <main className="min-h-screen bg-white p-8 text-black">
+        <div className="mx-auto max-w-md border border-black p-6 font-mono text-sm">
+          Memuat Pondok TRX...
+        </div>
+      </main>
+    )
+  }
+
+  if (!authStatus.user || authStatus.totpPending) {
+    return (
+      <AuthGate
+        status={authStatus}
+        apiHealth={apiHealth}
+        dbHealth={dbHealth}
+        onAuthenticated={() => setRefreshTick((t) => t + 1)}
+      />
+    )
+  }
+
+  const user = authStatus.user
+
+  // Rute terpisah /kasir: fokus layar penuh kasir UMKM
+  if (pathname === '/kasir') {
+    const canAccessKasir =
+      user.role === 'UMKM' ||
+      user.role === 'ADMIN_KEUANGAN' ||
+      user.role === 'STAF_KEUANGAN' ||
+      user.role === 'PIMPINAN'
+    return (
+      <div className="min-h-screen bg-white text-black">
+        <header className="border-b-2 border-black px-4 py-3">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg font-bold tracking-tight uppercase">
+                Pondok TRX — Kasir UMKM (/kasir)
+              </h1>
+              <p className="font-mono text-xs">
+                API: {apiHealth} | DB: {dbHealth}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="border border-black px-2.5 py-1">
+                <strong>{user.fullName}</strong> · <span className="font-mono">{user.role}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="border border-black bg-black px-3 py-1 font-bold text-white hover:bg-neutral-800"
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto max-w-6xl p-4">
+          {canAccessKasir ? (
+            <PosPanel user={user} isStandaloneRoute onNavigateRoute={navigateTo} />
+          ) : (
+            <div className="border border-black p-4 text-sm">
+              Peran Anda ({user.role}) tidak memiliki akses ke layar kasir UMKM.{' '}
+              <button
+                type="button"
+                onClick={() => navigateTo('/')}
+                className="ml-2 border border-black px-2 py-1 text-xs font-bold"
+              >
+                Kembali
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
+    )
+  }
+
+  const tabs: Array<{ id: TabId; label: string; visible: boolean }> = [
+    { id: 'ringkasan', label: '1. Ringkasan & Keseimbangan', visible: true },
+    {
+      id: 'master',
+      label: '2. Data Master & VA',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'WALI_KELAS' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'topup',
+      label: '3. Top-Up & Simulasi VA',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'pos',
+      label: '4. Kasir UMKM (POS)',
+      visible:
+        user.role === 'UMKM' ||
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'pin',
+      label: '5. PIN Santri',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'WALI_KELAS' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'ledger',
+      label: '6. Ledger & Jurnal',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'users',
+      label: '7. Pengguna & RBAC',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'PIMPINAN' ||
+        user.role === 'OPERATOR_TEKNIS',
+    },
+    {
+      id: 'audit',
+      label: '8. Audit Log',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'PIMPINAN' ||
+        user.role === 'OPERATOR_TEKNIS',
+    },
+  ]
+
+  const visibleTabs = tabs.filter((t) => t.visible)
+  const effectiveTab = visibleTabs.some((t) => t.id === activeTab) ? activeTab : 'ringkasan'
+
   return (
-    <main className="mx-auto max-w-md p-8">
-      <h1 className="text-2xl font-bold">Pondok TRX</h1>
-      <p className="mt-4">API: {api?.status ?? '...'}</p>
-      <p>Database: {db?.status ?? '...'}</p>
-    </main>
+    <div className="min-h-screen bg-white text-black">
+      <header className="border-b-2 border-black px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-bold tracking-tight uppercase">
+              Pondok TRX — Fase 1 & 2 (Wireframe)
+            </h1>
+            <p className="font-mono text-xs">
+              API: {apiHealth} | DB: {dbHealth}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="border border-black px-2.5 py-1">
+              <strong>{user.fullName}</strong> · <span className="font-mono">{user.role}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="border border-black bg-black px-3 py-1 font-bold text-white hover:bg-neutral-800"
+            >
+              Keluar
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <nav className="border-b border-black bg-neutral-100 px-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap gap-1 py-2">
+          {visibleTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`border border-black px-3 py-1.5 text-xs font-bold ${
+                effectiveTab === tab.id
+                  ? 'bg-black text-white'
+                  : 'bg-white text-black hover:bg-neutral-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <main className="mx-auto max-w-6xl p-4">
+        {effectiveTab === 'ringkasan' && (
+          <RingkasanPanel
+            key={refreshTick}
+            user={user}
+            onRefreshGlobal={() => setRefreshTick((t) => t + 1)}
+          />
+        )}
+        {effectiveTab === 'master' && <MasterPanel user={user} />}
+        {effectiveTab === 'topup' && <TopupPanel user={user} />}
+        {effectiveTab === 'pos' && <PosPanel user={user} onNavigateRoute={navigateTo} />}
+        {effectiveTab === 'pin' && <PinPanel user={user} />}
+        {effectiveTab === 'ledger' && <LedgerPanel user={user} />}
+        {effectiveTab === 'users' && <UsersPanel user={user} />}
+        {effectiveTab === 'audit' && <AuditPanel user={user} />}
+      </main>
+    </div>
   )
 }

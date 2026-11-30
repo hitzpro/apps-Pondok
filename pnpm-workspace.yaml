@@ -1,5 +1,8 @@
 packages:
-  - "apps/*"
-  - "packages/*"
+  - 'apps/*'
+  - 'packages/*'
+
 allowBuilds:
-  esbuild: true
+  esbuild: set this to true or false
+
+linkWorkspacePackages: true

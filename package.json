@@ -3,10 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "pnpm --parallel --filter @pondok/api-core --filter @pondok/web run dev",
-    "dev:api": "pnpm --filter @pondok/api-core run dev",
-    "dev:web": "pnpm --filter @pondok/web run dev",
+    "dev": "npm run dev --workspace=apps/web",
+    "dev:api": "npm run dev --workspace=@pondok/api-core",
+    "dev:web": "npm run dev --workspace=@pondok/web",
+    "build": "npm run build --workspace=apps/web",
+    "lint": "npm run lint --workspace=apps/web",
+    "start": "npm run preview --workspace=apps/web",
     "db:up": "docker compose --env-file .env -f infra/docker-compose.local.yml up -d",
     "db:down": "docker compose --env-file .env -f infra/docker-compose.local.yml down",
     "db:logs": "docker compose --env-file .env -f infra/docker-compose.local.yml logs -f postgres",

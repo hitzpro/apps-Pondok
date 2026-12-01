@@ -8,6 +8,7 @@ export interface PublicUser {
   totpEnabled: boolean
   requires2fa: boolean
   assignedClassIds: string[]
+  guardianId?: string | null
   isActive: boolean
   createdAt: string
 }

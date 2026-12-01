@@ -313,14 +313,43 @@ export function KegiatanWaPanel({ user }: { user: PublicUser }) {
     setMsg(null)
     setErr(null)
     try {
-      const res = await apiFetch<{ sentCount: number }>('/api/notifications/whatsapp/process', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      })
-      setMsg(`${res.sentCount} pesan antrean WhatsApp wali berhasil diproses (simulasi terkirim).`)
+      const res = await apiFetch<{ sentCount: number; mode?: string }>(
+        '/api/notifications/whatsapp/process',
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        },
+      )
+      setMsg(
+        res.mode === 'gateway'
+          ? `${res.sentCount} pesan antrean WhatsApp wali terkirim via Gateway.`
+          : `${res.sentCount} pesan antrean WhatsApp wali berhasil diproses (simulasi terkirim).`,
+      )
       await loadSummary()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal memproses antrean WhatsApp')
+    }
+  }
+
+  async function handleQueueDailyRecap() {
+    setMsg(null)
+    setErr(null)
+    try {
+      const res = await apiFetch<{ todayWib: string; queuedCount: number }>(
+        '/api/notifications/whatsapp/daily-recap',
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        },
+      )
+      setMsg(
+        res.queuedCount > 0
+          ? `Rekap harian (${res.todayWib}) untuk ${res.queuedCount} santri masuk antrean WA wali.`
+          : `Tidak ada antrean rekap baru untuk ${res.todayWib} (belum ada transaksi hari ini atau sudah direkap).`,
+      )
+      await loadSummary()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal membuat rekap harian WhatsApp')
     }
   }
 
@@ -605,7 +634,16 @@ export function KegiatanWaPanel({ user }: { user: PublicUser }) {
               PIN/Biometrik.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {canProcessWa && (
+              <button
+                type="button"
+                onClick={handleQueueDailyRecap}
+                className="border border-black bg-white px-3 py-1.5 text-xs font-bold hover:bg-neutral-200"
+              >
+                Buat Rekap Harian WA
+              </button>
+            )}
             {canProcessWa && pendingWaCount > 0 && (
               <button
                 type="button"

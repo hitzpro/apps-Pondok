@@ -1266,26 +1266,46 @@ export function PosPanel({
                   saldo ke loket tetap bisa diajukan kapan saja tanpa Tutup Shift.
                 </p>
               </div>
-              <form onSubmit={handleCloseShift} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  placeholder="Kas Fisik Tunai di Laci (Rp)"
-                  value={actualCashInput}
-                  onChange={(e) => setActualCashInput(e.target.value)}
-                  className="border border-black px-2 py-1.5 font-mono text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="Catatan serah terima (opsional)"
-                  value={shiftNote}
-                  onChange={(e) => setShiftNote(e.target.value)}
-                  className="border border-black px-2 py-1.5 text-xs"
-                />
+              <form onSubmit={handleCloseShift} className="space-y-2.5">
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="tutup-shift-kas"
+                      className="mb-1 block text-[11px] font-bold uppercase"
+                    >
+                      Kas Fisik Tunai di Laci (Rp)
+                    </label>
+                    <input
+                      id="tutup-shift-kas"
+                      type="number"
+                      min={0}
+                      required
+                      placeholder="Contoh: 150000"
+                      value={actualCashInput}
+                      onChange={(e) => setActualCashInput(e.target.value)}
+                      className="w-full border border-black px-2.5 py-2 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="tutup-shift-catatan"
+                      className="mb-1 block text-[11px] font-bold uppercase"
+                    >
+                      Catatan Serah Terima (Opsional)
+                    </label>
+                    <input
+                      id="tutup-shift-catatan"
+                      type="text"
+                      placeholder="Mis. Uang laci sudah cocok"
+                      value={shiftNote}
+                      onChange={(e) => setShiftNote(e.target.value)}
+                      className="w-full border border-black px-2.5 py-2 text-xs"
+                    />
+                  </div>
+                </div>
                 <button
                   type="submit"
-                  className="border border-black bg-black px-3 py-1.5 text-xs font-bold text-white"
+                  className="w-full border border-black bg-black px-3 py-2 text-xs font-bold text-white hover:bg-neutral-800"
                 >
                   Simpan Tutup Shift
                 </button>

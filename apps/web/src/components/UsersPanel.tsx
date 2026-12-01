@@ -7,14 +7,22 @@ interface SchoolClassOption {
   name: string
 }
 
+interface GuardianOption {
+  id: string
+  fullName: string
+  whatsappNumber: string
+}
+
 export function UsersPanel({ user }: { user: PublicUser }) {
   const [users, setUsers] = useState<PublicUser[]>([])
   const [classes, setClasses] = useState<SchoolClassOption[]>([])
+  const [guardians, setGuardians] = useState<GuardianOption[]>([])
   const [username, setUsername] = useState('')
   const [fullName, setFullName] = useState('')
   const [role, setRole] = useState<Role>('STAF_KEUANGAN')
   const [password, setPassword] = useState('')
   const [assignedClassIds, setAssignedClassIds] = useState<string[]>([])
+  const [guardianId, setGuardianId] = useState('')
   const [createdTotp, setCreatedTotp] = useState<TotpSetupInfo | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -23,12 +31,19 @@ export function UsersPanel({ user }: { user: PublicUser }) {
 
   async function load() {
     try {
-      const [uRes, cRes] = await Promise.all([
+      const [uRes, cRes, gRes] = await Promise.all([
         apiFetch<{ users: PublicUser[] }>('/api/users'),
         apiFetch<{ classes: SchoolClassOption[] }>('/api/master/classes'),
+        apiFetch<{ guardians: GuardianOption[] }>('/api/master/guardians').catch(() => ({
+          guardians: [] as GuardianOption[],
+        })),
       ])
       setUsers(uRes.users)
       setClasses(cRes.classes)
+      setGuardians(gRes.guardians)
+      if (!guardianId && gRes.guardians[0]) {
+        setGuardianId(gRes.guardians[0].id)
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal memuat pengguna')
     }
@@ -54,6 +69,7 @@ export function UsersPanel({ user }: { user: PublicUser }) {
             role,
             password,
             assignedClassIds: role === 'STAF_KEUANGAN' ? assignedClassIds : [],
+            guardianId: role === 'WALI_SANTRI' ? guardianId || null : null,
           }),
         },
       )
@@ -183,6 +199,34 @@ export function UsersPanel({ user }: { user: PublicUser }) {
                 </div>
               </div>
             )}
+            {role === 'WALI_SANTRI' && (
+              <div className="md:col-span-2 border border-black p-2 text-xs space-y-1">
+                <label className="block font-bold" htmlFor="guardian-select">
+                  Tautkan ke Data Orang Tua / Wali Santri:
+                </label>
+                {guardians.length === 0 ? (
+                  <p className="text-[11px]">
+                    Belum ada data wali di Data Master. Tambahkan wali santri dulu sebelum membuat
+                    akun Portal Orang Tua.
+                  </p>
+                ) : (
+                  <select
+                    id="guardian-select"
+                    required
+                    value={guardianId}
+                    onChange={(e) => setGuardianId(e.target.value)}
+                    className="w-full border border-black px-2 py-1.5 text-sm"
+                  >
+                    <option value="">-- Pilih Wali Santri --</option>
+                    {guardians.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.fullName} ({g.whatsappNumber})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
             <div className="md:col-span-2">
               <button
                 type="submit"
@@ -207,7 +251,7 @@ export function UsersPanel({ user }: { user: PublicUser }) {
                 <th className="border-r border-black p-2 text-left">Nama</th>
                 <th className="border-r border-black p-2 text-left">Peran</th>
                 <th className="border-r border-black p-2 text-left">2FA</th>
-                <th className="border-r border-black p-2 text-left">Penugasan Kelas</th>
+                <th className="border-r border-black p-2 text-left">Penugasan / Wali</th>
                 <th className="p-2 text-left">Status</th>
               </tr>
             </thead>
@@ -234,6 +278,13 @@ export function UsersPanel({ user }: { user: PublicUser }) {
                           </label>
                         ))}
                       </div>
+                    ) : u.role === 'WALI_SANTRI' ? (
+                      <span className="font-mono">
+                        Wali:{' '}
+                        {guardians.find((g) => g.id === u.guardianId)?.fullName ??
+                          u.guardianId ??
+                          '-'}
+                      </span>
                     ) : (
                       <span className="font-mono">
                         {u.assignedClassIds.length > 0 ? u.assignedClassIds.join(', ') : '-'}

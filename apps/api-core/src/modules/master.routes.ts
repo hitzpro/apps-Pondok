@@ -1,4 +1,6 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { memoryStore } from '@pondok/db'
 import { generateUniqueVaNumber, hashPassword, parseMasterCsv } from '@pondok/domain'
@@ -15,10 +17,58 @@ import {
 import {
   getAllowedClassIdsForUser,
   getClientTerminal,
+  requireAuth,
   requireRoles,
 } from '../plugins/auth'
 
+const PHOTO_STORAGE_DIR = path.resolve(process.cwd(), 'uploads', 'photos')
+const SAFE_PHOTO_FILENAME_REGEX = /^[a-zA-Z0-9_-]+\.(jpg|png|webp)$/
+
+function maybeSavePhotoToDisk(studentNis: string, dataUrl: string): string {
+  if (process.env.PHOTO_STORAGE_MODE?.trim().toLowerCase() !== 'disk') {
+    return dataUrl
+  }
+  const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/)
+  if (!match) return dataUrl
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1]
+  const safeNis = studentNis.replace(/[^a-zA-Z0-9_-]/g, '_')
+  const fileName = `${safeNis}_${Date.now()}.${ext}`
+  if (!SAFE_PHOTO_FILENAME_REGEX.test(fileName)) return dataUrl
+
+  fs.mkdirSync(PHOTO_STORAGE_DIR, { recursive: true })
+  const resolved = path.resolve(PHOTO_STORAGE_DIR, fileName)
+  if (!resolved.startsWith(PHOTO_STORAGE_DIR + path.sep)) {
+    return dataUrl
+  }
+  fs.writeFileSync(resolved, Buffer.from(match[2]!, 'base64'))
+  return `/api/media/photos/${fileName}`
+}
+
 export async function registerMasterRoutes(api: FastifyInstance) {
+  api.get('/media/photos/:filename', async (req, reply) => {
+    const ctx = await requireAuth(req, reply)
+    if (!ctx) return
+
+    const { filename } = req.params as { filename: string }
+    if (!SAFE_PHOTO_FILENAME_REGEX.test(filename)) {
+      return reply.code(400).send({ error: 'Nama file foto tidak valid' })
+    }
+
+    const resolved = path.resolve(PHOTO_STORAGE_DIR, filename)
+    if (!resolved.startsWith(PHOTO_STORAGE_DIR + path.sep)) {
+      return reply.code(403).send({ error: 'Akses file ditolak' })
+    }
+    if (!fs.existsSync(resolved)) {
+      return reply.code(404).send({ error: 'Foto tidak ditemukan' })
+    }
+
+    const ext = path.extname(filename).toLowerCase()
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+    reply.header('Content-Type', contentType)
+    reply.header('Cache-Control', 'private, max-age=3600')
+    return reply.send(fs.readFileSync(resolved))
+  })
   // Tahun Ajaran
   api.get('/master/academic-years', async (req, reply) => {
     const ctx = await requireRoles(req, reply, [
@@ -383,7 +433,12 @@ export async function registerMasterRoutes(api: FastifyInstance) {
     }
 
     const raw = parsed.data.photoUrl.trim()
-    const nextPhotoUrl = raw.length > 0 ? raw : `/foto-placeholder/${student.nis}`
+    const nextPhotoUrl =
+      raw.length === 0
+        ? `/foto-placeholder/${student.nis}`
+        : raw.startsWith('data:image/')
+          ? maybeSavePhotoToDisk(student.nis, raw)
+          : raw
     const mode = raw.length === 0 ? 'RESET' : raw.startsWith('data:image/') ? 'UPLOAD' : 'URL'
     student.photoUrl = nextPhotoUrl
 
@@ -742,6 +797,25 @@ export async function registerMasterRoutes(api: FastifyInstance) {
         userId: umkmUserId,
         settlementRule: 'HARIAN',
         ledgerAccountId: umkmAccId,
+        createdAt: now,
+      })
+    }
+
+    const waliSantriUserId = 'usr_wali_hendra'
+    if (!memoryStore.users.has(waliSantriUserId)) {
+      memoryStore.users.set(waliSantriUserId, {
+        id: waliSantriUserId,
+        username: 'wali.hendra',
+        fullName: 'Bpk. Hendra (Wali Ahmad Zaki)',
+        role: 'WALI_SANTRI',
+        passwordHash: hashPassword('PilotPondok2026!'),
+        totpSecret: null,
+        totpEnabled: false,
+        assignedClassIds: [],
+        guardianId: 'wal_2026001',
+        isActive: true,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
         createdAt: now,
       })
     }

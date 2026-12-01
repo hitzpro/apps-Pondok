@@ -80,7 +80,7 @@ export function AuthGate({ status, apiHealth, dbHealth, onAuthenticated }: AuthG
     <main className="min-h-screen bg-white p-6 text-black">
       <div className="mx-auto max-w-lg border border-black p-6">
         <div className="border-b border-black pb-3">
-          <h1 className="text-xl font-bold tracking-tight">PONDOK TRX — FASE 1</h1>
+          <h1 className="text-xl font-bold tracking-tight">PONDOK TRX</h1>
           <p className="mt-1 text-xs">
             API: {apiHealth} | DB: {dbHealth}
           </p>

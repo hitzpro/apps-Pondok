@@ -10,6 +10,7 @@ export const ROLES = [
   'UMKM',
   'PIMPINAN',
   'OPERATOR_TEKNIS',
+  'WALI_SANTRI',
 ] as const
 export type Role = (typeof ROLES)[number]
 
@@ -65,7 +66,11 @@ const SAFE_RASTER_DATA_URL_REGEX = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Z
 export function isValidStudentPhotoUrl(val: string): boolean {
   const trimmed = val.trim()
   if (!trimmed) return true
-  if (trimmed.startsWith('/foto-placeholder/') || trimmed.startsWith('/foto/')) {
+  if (
+    trimmed.startsWith('/foto-placeholder/') ||
+    trimmed.startsWith('/foto/') ||
+    trimmed.startsWith('/api/media/photos/')
+  ) {
     return trimmed.length <= 500 && !/[\s<>"'`]/.test(trimmed)
   }
   if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
@@ -99,11 +104,13 @@ export const createUserSchema = z.object({
   role: z.enum(ROLES),
   password: z.string().min(8).max(128),
   assignedClassIds: z.array(z.string().min(1)).default([]),
+  guardianId: z.string().min(1).nullable().optional(),
 })
 
 export const updateUserAssignmentsSchema = z.object({
   assignedClassIds: z.array(z.string().min(1)),
   isActive: z.boolean().optional(),
+  guardianId: z.string().min(1).nullable().optional(),
 })
 
 export const createAcademicYearSchema = z.object({
@@ -427,6 +434,23 @@ export const collectiveAdvanceSchema = z.object({
 export const collectiveSettleSchema = z.object({
   amountRupiah: z.number().int().min(1000).max(50_000_000),
   note: z.string().trim().min(3).max(200),
+})
+
+export const guardianTopupTransferSchema = z.object({
+  studentId: z.string().min(1),
+  amountRupiah: z.number().int().min(10_000).max(50_000_000),
+  bankCode: z.enum(SIMULATED_BANKS).default('BSI'),
+  note: z.string().trim().max(200).optional(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+})
+
+export const guardianDailyLimitSchema = z.object({
+  dailyLimitRupiah: z.number().int().min(5_000).max(500_000),
+})
+
+export const guardianToggleLockSchema = z.object({
+  locked: z.boolean(),
+  reason: z.string().trim().max(200).optional(),
 })
 
 export function formatRupiah(amount: number | bigint | string): string {

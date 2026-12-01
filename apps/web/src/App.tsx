@@ -12,6 +12,8 @@ import { PinPanel } from './components/PinPanel.tsx'
 import { SettlementPanel } from './components/SettlementPanel.tsx'
 import { KegiatanWaPanel } from './components/KegiatanWaPanel.tsx'
 import { StudentDisplayScreen } from './components/StudentDisplayScreen.tsx'
+import { GuardianPortalPanel } from './components/GuardianPortalPanel.tsx'
+import { ReportsPanel } from './components/ReportsPanel.tsx'
 
 type TabId =
   | 'ringkasan'
@@ -24,6 +26,8 @@ type TabId =
   | 'ledger'
   | 'users'
   | 'audit'
+  | 'ortu'
+  | 'laporan'
 
 export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname)
@@ -40,7 +44,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
-  function navigateTo(nextPath: '/' | '/kasir') {
+  function navigateTo(nextPath: '/' | '/kasir' | '/ortu') {
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath)
       setPathname(nextPath)
@@ -131,6 +135,67 @@ export default function App() {
   }
 
   const user = authStatus.user
+
+  // Rute terpisah /ortu atau akun dengan peran WALI_SANTRI langsung fokus ke Portal Orang Tua
+  if (pathname === '/ortu' || user.role === 'WALI_SANTRI') {
+    const canAccessOrtu =
+      user.role === 'WALI_SANTRI' ||
+      user.role === 'ADMIN_KEUANGAN' ||
+      user.role === 'PIMPINAN'
+    return (
+      <div className="min-h-screen bg-white text-black">
+        <header className="border-b-2 border-black px-4 py-3">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg font-bold tracking-tight uppercase">
+                Pondok TRX — Portal Orang Tua / Wali Santri
+              </h1>
+              <p className="font-mono text-xs">
+                API: {apiHealth} | DB: {dbHealth}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {user.role !== 'WALI_SANTRI' && (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/')}
+                  className="border border-black bg-white px-3 py-1 font-bold hover:bg-neutral-200"
+                >
+                  Kembali ke Dashboard Staf
+                </button>
+              )}
+              <div className="border border-black px-2.5 py-1">
+                <strong>{user.fullName}</strong> · <span className="font-mono">{user.role}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="border border-black bg-black px-3 py-1 font-bold text-white hover:bg-neutral-800"
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto max-w-5xl p-4">
+          {canAccessOrtu ? (
+            <GuardianPortalPanel user={user} />
+          ) : (
+            <div className="border border-black p-4 text-sm">
+              Peran Anda ({user.role}) tidak memiliki akses ke Portal Orang Tua.{' '}
+              <button
+                type="button"
+                onClick={() => navigateTo('/')}
+                className="ml-2 border border-black px-2 py-1 text-xs font-bold"
+              >
+                Kembali
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
+    )
+  }
 
   // Rute terpisah /kasir: fokus layar penuh kasir UMKM
   if (pathname === '/kasir') {
@@ -264,6 +329,19 @@ export default function App() {
         user.role === 'PIMPINAN' ||
         user.role === 'OPERATOR_TEKNIS',
     },
+    {
+      id: 'laporan',
+      label: '11. Laporan & Yayasan',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'PIMPINAN',
+    },
+    {
+      id: 'ortu',
+      label: 'Portal Wali',
+      visible: user.role === 'ADMIN_KEUANGAN' || user.role === 'PIMPINAN',
+    },
   ]
 
   const visibleTabs = tabs.filter((t) => t.visible)
@@ -275,13 +353,22 @@ export default function App() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold tracking-tight uppercase">
-              Pondok TRX — Fase 1–3 (Wireframe)
+              Pondok TRX — Keuangan & Kantin Santri
             </h1>
             <p className="font-mono text-xs">
               API: {apiHealth} | DB: {dbHealth}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs">
+            {(user.role === 'ADMIN_KEUANGAN' || user.role === 'PIMPINAN') && (
+              <button
+                type="button"
+                onClick={() => navigateTo('/ortu')}
+                className="border border-black bg-white px-2.5 py-1 font-bold hover:bg-neutral-200"
+              >
+                Buka /ortu
+              </button>
+            )}
             <div className="border border-black px-2.5 py-1">
               <strong>{user.fullName}</strong> · <span className="font-mono">{user.role}</span>
             </div>
@@ -332,6 +419,8 @@ export default function App() {
         {effectiveTab === 'ledger' && <LedgerPanel user={user} />}
         {effectiveTab === 'users' && <UsersPanel user={user} />}
         {effectiveTab === 'audit' && <AuditPanel user={user} />}
+        {effectiveTab === 'laporan' && <ReportsPanel user={user} />}
+        {effectiveTab === 'ortu' && <GuardianPortalPanel user={user} />}
       </main>
     </div>
   )

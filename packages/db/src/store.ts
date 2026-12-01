@@ -28,6 +28,7 @@ export interface UserRecord {
   totpSecret: string | null
   totpEnabled: boolean
   assignedClassIds: string[]
+  guardianId?: string | null
   isActive: boolean
   failedLoginAttempts: number
   lockedUntil: string | null
@@ -545,6 +546,145 @@ export class InMemoryPondokStore {
       topupMakerCheckerThresholdRupiah: 500_000n,
       largeTransactionThresholdRupiah: 50_000n,
     }
+    this.ensureSystemAccounts()
+  }
+
+  serializeSnapshot(): Record<string, unknown> {
+    const replacer = (_key: string, value: unknown): unknown => {
+      if (typeof value === 'bigint') {
+        return { __bigint: value.toString() }
+      }
+      return value
+    }
+
+    const raw = {
+      version: 4,
+      users: Array.from(this.users.entries()),
+      sessions: Array.from(this.sessions.entries()),
+      academicYears: Array.from(this.academicYears.entries()),
+      classes: Array.from(this.classes.entries()),
+      guardians: Array.from(this.guardians.entries()),
+      students: Array.from(this.students.entries()),
+      umkmMerchants: Array.from(this.umkmMerchants.entries()),
+      ledgerAccounts: Array.from(this.ledgerAccounts.entries()),
+      ledgerJournals: this.ledgerJournals,
+      ledgerEntries: this.ledgerEntries,
+      topups: Array.from(this.topups.entries()),
+      reversalRequests: Array.from(this.reversalRequests.entries()),
+      bankMutations: Array.from(this.bankMutations.entries()),
+      bankWebhookEvents: Array.from(this.bankWebhookEvents.entries()),
+      studentPins: Array.from(this.studentPins.entries()),
+      pinResetRequests: Array.from(this.pinResetRequests.entries()),
+      studentBiometrics: Array.from(this.studentBiometrics.entries()),
+      biometricEnrollRequests: Array.from(this.biometricEnrollRequests.entries()),
+      biometricChallenges: Array.from(this.biometricChallenges.entries()),
+      umkmTransactions: Array.from(this.umkmTransactions.entries()),
+      umkmCashSales: Array.from(this.umkmCashSales.entries()),
+      umkmSettlements: Array.from(this.umkmSettlements.entries()),
+      posShiftCloses: Array.from(this.posShiftCloses.entries()),
+      whatsappOutbox: this.whatsappOutbox,
+      collectiveFunds: Array.from(this.collectiveFunds.entries()),
+      collectiveContributions: this.collectiveContributions,
+      collectiveWithdrawals: Array.from(this.collectiveWithdrawals.entries()),
+      posTerminals: Array.from(this.posTerminals.entries()),
+      auditLogs: this.auditLogs,
+      policy: this.policy,
+    }
+
+    return JSON.parse(JSON.stringify(raw, replacer)) as Record<string, unknown>
+  }
+
+  hydrateSnapshot(snapshot: unknown): void {
+    if (!snapshot || typeof snapshot !== 'object') return
+
+    const reviveBigInts = (input: unknown): unknown => {
+      if (Array.isArray(input)) return input.map(reviveBigInts)
+      if (input && typeof input === 'object') {
+        const obj = input as Record<string, unknown>
+        if (typeof obj.__bigint === 'string' && Object.keys(obj).length === 1) {
+          return BigInt(obj.__bigint)
+        }
+        const out: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(obj)) {
+          out[k] = reviveBigInts(v)
+        }
+        return out
+      }
+      return input
+    }
+
+    const data = reviveBigInts(snapshot) as Record<string, unknown>
+    this.reset()
+
+    const loadMap = <V>(target: Map<string, V>, rawEntries: unknown) => {
+      if (!Array.isArray(rawEntries)) return
+      target.clear()
+      for (const pair of rawEntries) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string') {
+          target.set(pair[0], pair[1] as V)
+        }
+      }
+    }
+
+    loadMap(this.users, data.users)
+    loadMap(this.sessions, data.sessions)
+    loadMap(this.academicYears, data.academicYears)
+    loadMap(this.classes, data.classes)
+    loadMap(this.guardians, data.guardians)
+    loadMap(this.students, data.students)
+    loadMap(this.umkmMerchants, data.umkmMerchants)
+    loadMap(this.ledgerAccounts, data.ledgerAccounts)
+    if (Array.isArray(data.ledgerJournals)) {
+      this.ledgerJournals = data.ledgerJournals as LedgerJournalRecord[]
+      this.journalByIdempotency.clear()
+      for (const j of this.ledgerJournals) {
+        this.journalByIdempotency.set(j.idempotencyKey, j)
+      }
+    }
+    if (Array.isArray(data.ledgerEntries)) {
+      this.ledgerEntries = data.ledgerEntries as LedgerEntryRecord[]
+    }
+    loadMap(this.topups, data.topups)
+    loadMap(this.reversalRequests, data.reversalRequests)
+    loadMap(this.bankMutations, data.bankMutations)
+    loadMap(this.bankWebhookEvents, data.bankWebhookEvents)
+    loadMap(this.studentPins, data.studentPins)
+    loadMap(this.pinResetRequests, data.pinResetRequests)
+    loadMap(this.studentBiometrics, data.studentBiometrics)
+    loadMap(this.biometricEnrollRequests, data.biometricEnrollRequests)
+    loadMap(this.biometricChallenges, data.biometricChallenges)
+    loadMap(this.umkmTransactions, data.umkmTransactions)
+    loadMap(this.umkmCashSales, data.umkmCashSales)
+    loadMap(this.umkmSettlements, data.umkmSettlements)
+    loadMap(this.posShiftCloses, data.posShiftCloses)
+    if (Array.isArray(data.whatsappOutbox)) {
+      this.whatsappOutbox = data.whatsappOutbox as WhatsappOutboxRecord[]
+    }
+    loadMap(this.collectiveFunds, data.collectiveFunds)
+    if (Array.isArray(data.collectiveContributions)) {
+      this.collectiveContributions = data.collectiveContributions as CollectiveContributionRecord[]
+    }
+    loadMap(this.collectiveWithdrawals, data.collectiveWithdrawals)
+    loadMap(this.posTerminals, data.posTerminals)
+    if (Array.isArray(data.auditLogs)) {
+      this.auditLogs = (data.auditLogs as AuditLogRecord[]).map((a) => Object.freeze(a))
+    }
+    if (data.policy && typeof data.policy === 'object') {
+      const p = data.policy as Partial<SystemPolicyRecord>
+      this.policy = {
+        defaultDailyLimitRupiah:
+          typeof p.defaultDailyLimitRupiah === 'bigint' ? p.defaultDailyLimitRupiah : 25_000n,
+        topupMakerCheckerThresholdRupiah:
+          typeof p.topupMakerCheckerThresholdRupiah === 'bigint'
+            ? p.topupMakerCheckerThresholdRupiah
+            : 500_000n,
+        largeTransactionThresholdRupiah:
+          typeof p.largeTransactionThresholdRupiah === 'bigint'
+            ? p.largeTransactionThresholdRupiah
+            : 50_000n,
+      }
+    }
+
     this.ensureSystemAccounts()
   }
 }

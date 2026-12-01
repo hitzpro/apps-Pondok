@@ -343,10 +343,18 @@ export async function registerAuthRoutes(api: FastifyInstance) {
       return reply.code(400).send({ error: 'Data pengguna tidak valid', details: parsed.error.flatten() })
     }
 
-    const { username, fullName, role, password, assignedClassIds } = parsed.data
+    const { username, fullName, role, password, assignedClassIds, guardianId } = parsed.data
     const duplicate = Array.from(memoryStore.users.values()).some((u) => u.username === username)
     if (duplicate) {
       return reply.code(409).send({ error: `Username ${username} sudah dipakai` })
+    }
+
+    if (role === 'WALI_SANTRI') {
+      if (!guardianId || !memoryStore.guardians.has(guardianId)) {
+        return reply
+          .code(400)
+          .send({ error: 'Akun WALI_SANTRI wajib ditautkan ke data Wali Murid yang valid' })
+      }
     }
 
     const totpSecret = ROLES_REQUIRING_2FA.has(role) ? generateTotpSecret() : null
@@ -359,6 +367,7 @@ export async function registerAuthRoutes(api: FastifyInstance) {
       totpSecret,
       totpEnabled: false,
       assignedClassIds,
+      guardianId: role === 'WALI_SANTRI' ? (guardianId ?? null) : null,
       isActive: true,
       failedLoginAttempts: 0,
       lockedUntil: null,
@@ -375,7 +384,7 @@ export async function registerAuthRoutes(api: FastifyInstance) {
       targetId: user.id,
       terminal: getClientTerminal(req),
       reason: `Buat akun peran ${role}`,
-      metadataJson: { username, role },
+      metadataJson: { username, role, guardianId: user.guardianId },
     })
 
     return {
@@ -400,6 +409,12 @@ export async function registerAuthRoutes(api: FastifyInstance) {
     }
 
     target.assignedClassIds = parsed.data.assignedClassIds
+    if (parsed.data.guardianId !== undefined) {
+      if (parsed.data.guardianId && !memoryStore.guardians.has(parsed.data.guardianId)) {
+        return reply.code(400).send({ error: 'Data Wali Murid tidak ditemukan' })
+      }
+      target.guardianId = parsed.data.guardianId
+    }
     if (typeof parsed.data.isActive === 'boolean') {
       target.isActive = parsed.data.isActive
       if (!target.isActive) {
@@ -420,6 +435,7 @@ export async function registerAuthRoutes(api: FastifyInstance) {
       reason: 'Pembaruan penugasan kelas / status aktif',
       metadataJson: {
         assignedClassIds: target.assignedClassIds,
+        guardianId: target.guardianId ?? null,
         isActive: target.isActive,
       },
     })

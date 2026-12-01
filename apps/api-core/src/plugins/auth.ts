@@ -217,6 +217,7 @@ export function toPublicUser(user: UserRecord) {
     totpEnabled: user.totpEnabled,
     requires2fa: isTotpRequiredInRuntime() && ROLES_REQUIRING_2FA.has(user.role),
     assignedClassIds: user.assignedClassIds,
+    guardianId: user.guardianId ?? null,
     isActive: user.isActive,
     createdAt: user.createdAt,
   }

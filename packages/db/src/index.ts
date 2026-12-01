@@ -4,6 +4,7 @@ import * as schema from './schema/index'
 
 export * from './schema/index'
 export * from './store'
+export * from './pgPersistence'
 
 const connectionString = process.env.DATABASE_URL
 
@@ -58,4 +59,4 @@ export async function checkDb(): Promise<{ mock: boolean }> {
     isMockDb = true
     return { mock: true }
   }
-}  
+}

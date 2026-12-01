@@ -4,6 +4,7 @@ import { memoryStore } from '@pondok/db'
 import {
   enqueueWhatsappMessage,
   getStudentDailySpentWib,
+  payStudentBill,
   postJournal,
 } from '@pondok/domain'
 import {
@@ -126,6 +127,22 @@ export async function registerGuardianRoutes(api: FastifyInstance) {
             }
           })
 
+        const bills = Array.from(memoryStore.studentBills.values())
+          .filter((b) => b.studentId === s.id && b.status !== 'DIBATALKAN')
+          .reverse()
+          .map((b) => ({
+            id: b.id,
+            billNo: b.billNo,
+            category: b.category,
+            title: b.title,
+            periodLabel: b.periodLabel,
+            amountRupiah: Number(b.amountRupiah),
+            dueDate: b.dueDate,
+            status: b.status,
+            paymentChannel: b.paymentChannel,
+            paidAt: b.paidAt,
+          }))
+
         return {
           id: s.id,
           nis: s.nis,
@@ -143,6 +160,7 @@ export async function registerGuardianRoutes(api: FastifyInstance) {
           recentTransactions,
           recentTopups,
           collectiveFunds,
+          bills,
         }
       })
 
@@ -155,7 +173,7 @@ export async function registerGuardianRoutes(api: FastifyInstance) {
       guardiansList,
       children,
       simulatorEnabled: isPaymentSimulatorEnabled(),
-      policyCapRupiah: 500_000,
+      policyCapRupiah: Number(memoryStore.policy.guardianMaxDailyLimitRupiah),
     }
   })
 
@@ -360,10 +378,11 @@ export async function registerGuardianRoutes(api: FastifyInstance) {
         .send({ error: 'Akses ditolak: Anda hanya dapat mengubah batas harian anak Anda' })
     }
 
+    const maxCap = Number(memoryStore.policy.guardianMaxDailyLimitRupiah)
     const parsed = guardianDailyLimitSchema.safeParse(req.body)
-    if (!parsed.success) {
+    if (!parsed.success || parsed.data.dailyLimitRupiah > maxCap) {
       return reply.code(400).send({
-        error: 'Batas jajan harian harus antara Rp 5.000 sampai Rp 500.000',
+        error: `Batas jajan harian harus antara Rp 5.000 sampai ${formatRupiah(maxCap)}`,
       })
     }
 
@@ -450,5 +469,57 @@ export async function registerGuardianRoutes(api: FastifyInstance) {
     })
 
     return { status: 'ok', locked: parsed.data.locked, updatedCount }
+  })
+
+  api.post('/guardian/bills/:billId/pay', async (req, reply) => {
+    const ctx = await requireRoles(req, reply, ['WALI_SANTRI', 'ADMIN_KEUANGAN'])
+    if (!ctx) return
+
+    const { billId } = req.params as { billId: string }
+    const bill = memoryStore.studentBills.get(billId)
+    if (!bill) return reply.code(404).send({ error: 'Tagihan tidak ditemukan' })
+
+    const student = memoryStore.students.get(bill.studentId)
+    if (!student) return reply.code(404).send({ error: 'Santri pemilik tagihan tidak ditemukan' })
+
+    if (ctx.user.role === 'WALI_SANTRI' && student.guardianId !== ctx.user.guardianId) {
+      return reply
+        .code(403)
+        .send({ error: 'Akses ditolak: Anda hanya dapat membayar tagihan anak Anda sendiri' })
+    }
+
+    try {
+      const { bill: updated, journalId } = payStudentBill(memoryStore, {
+        billId: bill.id,
+        channel: 'DOMPET_SANTRI',
+        paidByUserId: ctx.user.id,
+        note: 'Dibayar oleh Wali Santri dari Portal Orang Tua',
+      })
+
+      memoryStore.appendAudit({
+        actorUserId: ctx.user.id,
+        actorUsername: ctx.user.username,
+        actorRole: ctx.user.role,
+        action: 'GUARDIAN_PAY_BILL',
+        targetType: 'STUDENT_BILL',
+        targetId: updated.id,
+        terminal: getClientTerminal(req),
+        reason: `Wali melunasi tagihan ${updated.billNo} dari saldo dompet ${student.fullName}`,
+        metadataJson: {
+          billNo: updated.billNo,
+          amountRupiah: Number(updated.amountRupiah),
+          journalId,
+        },
+      })
+
+      return {
+        bill: { ...updated, amountRupiah: Number(updated.amountRupiah) },
+        journalId,
+      }
+    } catch (e) {
+      return reply.code(400).send({
+        error: e instanceof Error ? e.message : 'Gagal membayar tagihan santri',
+      })
+    }
   })
 }

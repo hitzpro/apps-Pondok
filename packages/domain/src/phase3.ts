@@ -239,11 +239,12 @@ export function approveUmkmSettlement(
     throw new Error(`Saldo Hak UMKM ${umkm.name} tidak mencukupi`)
   }
 
+  const expiryMinutes = Math.max(5, store.policy.cashSettlementExpiryMinutes || 30)
   settlement.status = 'SIAP_DIAMBIL'
   settlement.approvedByUserId = input.approvedByUserId
   settlement.digitalVoucherCode = `AMB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
   settlement.decidedAt = nowIso
-  settlement.pickupExpiresAt = new Date(nowDate.getTime() + CASH_PICKUP_TIMEOUT_MS).toISOString()
+  settlement.pickupExpiresAt = new Date(nowDate.getTime() + expiryMinutes * 60 * 1000).toISOString()
   return settlement
 }
 

@@ -55,6 +55,18 @@ interface GuardianChildRow {
     paidTotalRupiah: number
     paid: boolean
   }>
+  bills: Array<{
+    id: string
+    billNo: string
+    category: string
+    title: string
+    periodLabel: string
+    amountRupiah: number
+    dueDate: string
+    status: 'BELUM_BAYAR' | 'LUNAS' | 'DIBATALKAN'
+    paymentChannel: string | null
+    paidAt: string | null
+  }>
 }
 
 interface GuardianPortalResponse {
@@ -212,6 +224,29 @@ export function GuardianPortalPanel({ user }: { user: PublicUser }) {
       await load()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Gagal mengubah status kunci kartu/biometrik')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handlePayChildBill(billId: string) {
+    setMsg(null)
+    setErr(null)
+    setBusy(true)
+    try {
+      const res = await apiFetch<{ bill: { billNo: string; title: string; amountRupiah: number } }>(
+        `/api/guardian/bills/${billId}/pay`,
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        },
+      )
+      setMsg(
+        `Tagihan ${res.bill.billNo} (${res.bill.title}) sebesar ${formatRupiah(res.bill.amountRupiah)} LUNAS dari saldo dompet anak.`,
+      )
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Gagal membayar tagihan anak')
     } finally {
       setBusy(false)
     }
@@ -614,6 +649,68 @@ export function GuardianPortalPanel({ user }: { user: PublicUser }) {
                   </div>
                 </section>
               </div>
+
+              {/* Tagihan Rutin Pondok (SPP / Uang Makan / Asrama) */}
+              <section className="border border-black p-4 space-y-3 text-xs">
+                <h3 className="border-b border-black pb-2 text-sm font-bold uppercase">
+                  Tagihan Pondok — SPP / Uang Makan / Asrama ({(activeChild.bills ?? []).length})
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-black">
+                    <thead>
+                      <tr className="border-b border-black bg-neutral-100">
+                        <th className="border-r border-black p-2 text-left">No. & Tagihan</th>
+                        <th className="border-r border-black p-2 text-left">Periode & Tempo</th>
+                        <th className="border-r border-black p-2 text-right">Nominal</th>
+                        <th className="border-r border-black p-2 text-left">Status</th>
+                        <th className="p-2 text-left">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(activeChild.bills ?? []).length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="p-3 text-center">
+                            Belum ada tagihan SPP/makan/asrama untuk ananda {activeChild.fullName}.
+                          </td>
+                        </tr>
+                      )}
+                      {(activeChild.bills ?? []).map((b) => (
+                        <tr key={b.id} className="border-b border-black">
+                          <td className="border-r border-black p-2">
+                            <span className="font-mono font-bold">{b.billNo}</span> ·{' '}
+                            <strong>{b.title}</strong>
+                          </td>
+                          <td className="border-r border-black p-2 font-mono">
+                            {b.periodLabel} · Tempo {b.dueDate}
+                          </td>
+                          <td className="border-r border-black p-2 text-right font-mono font-bold">
+                            {formatRupiah(b.amountRupiah)}
+                          </td>
+                          <td className="border-r border-black p-2 font-mono font-bold">{b.status}</td>
+                          <td className="p-2">
+                            {b.status === 'BELUM_BAYAR' ? (
+                              <button
+                                type="button"
+                                disabled={busy || activeChild.balanceRupiah < b.amountRupiah}
+                                onClick={() => void handlePayChildBill(b.id)}
+                                className="border border-black bg-black px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-40"
+                              >
+                                {activeChild.balanceRupiah >= b.amountRupiah
+                                  ? 'Bayar dari Saldo Dompet'
+                                  : 'Saldo Dompet Belum Cukup'}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-[11px]">
+                                {b.paidAt ? formatWib(b.paidAt) : 'LUNAS'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             </>
           )}
         </>

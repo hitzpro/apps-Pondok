@@ -14,6 +14,7 @@ import { KegiatanWaPanel } from './components/KegiatanWaPanel.tsx'
 import { StudentDisplayScreen } from './components/StudentDisplayScreen.tsx'
 import { GuardianPortalPanel } from './components/GuardianPortalPanel.tsx'
 import { ReportsPanel } from './components/ReportsPanel.tsx'
+import { OpsPhase5Panel } from './components/OpsPhase5Panel.tsx'
 
 type TabId =
   | 'ringkasan'
@@ -28,6 +29,7 @@ type TabId =
   | 'audit'
   | 'ortu'
   | 'laporan'
+  | 'ops'
 
 export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname)
@@ -338,6 +340,15 @@ export default function App() {
         user.role === 'PIMPINAN',
     },
     {
+      id: 'ops',
+      label: '12. Tagihan & Kebijakan',
+      visible:
+        user.role === 'ADMIN_KEUANGAN' ||
+        user.role === 'STAF_KEUANGAN' ||
+        user.role === 'PIMPINAN' ||
+        user.role === 'OPERATOR_TEKNIS',
+    },
+    {
       id: 'ortu',
       label: 'Portal Wali',
       visible: user.role === 'ADMIN_KEUANGAN' || user.role === 'PIMPINAN',
@@ -420,6 +431,7 @@ export default function App() {
         {effectiveTab === 'users' && <UsersPanel user={user} />}
         {effectiveTab === 'audit' && <AuditPanel user={user} />}
         {effectiveTab === 'laporan' && <ReportsPanel user={user} />}
+        {effectiveTab === 'ops' && <OpsPhase5Panel user={user} />}
         {effectiveTab === 'ortu' && <GuardianPortalPanel user={user} />}
       </main>
     </div>

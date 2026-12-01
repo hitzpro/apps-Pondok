@@ -8,10 +8,9 @@ import {
   createCollectiveFund,
   disburseCollectiveAdvance,
   enqueueWhatsappMessage,
-  getStudentDailySpentWib,
   handoverUmkmCashSettlement,
   payCollectiveFundWithStudentPin,
-  processWhatsappOutboxBatch,
+  queueDailyWaRecapBatch,
   rejectCollectiveWithdrawal,
   requestCollectiveWithdrawal,
   requestUmkmSettlement,
@@ -25,8 +24,6 @@ import {
   collectiveSettleSchema,
   createCollectiveFundSchema,
   createSettlementSchema,
-  formatRupiah,
-  getWibDateKey,
   handoverSettlementSchema,
   rejectCollectiveWithdrawalSchema,
   rejectSettlementSchema,
@@ -37,6 +34,7 @@ import {
   getClientTerminal,
   requireRoles,
 } from '../plugins/auth'
+import { dispatchWhatsappQueue } from '../waGateway'
 
 export async function registerPhase3Routes(api: FastifyInstance) {
   // === 1. Settlement / Pencairan Hak UMKM (Maker-Checker + Jadwal & Bukti Digital) ===
@@ -305,11 +303,13 @@ export async function registerPhase3Routes(api: FastifyInstance) {
     const ctx = await requireRoles(req, reply, ['ADMIN_KEUANGAN', 'STAF_KEUANGAN', 'OPERATOR_TEKNIS'])
     if (!ctx) return
 
-    const body = (req.body as { ids?: string[] } | undefined) ?? {}
-    const gatewayRaw = process.env.WA_GATEWAY_WEBHOOK_URL?.trim() || ''
+    const body = (req.body as { ids?: string[]; includeFailedRetry?: boolean } | undefined) ?? {}
+    try {
+      const res = await dispatchWhatsappQueue(memoryStore, {
+        ids: body.ids,
+        includeFailedRetry: Boolean(body.includeFailedRetry),
+      })
 
-    if (!gatewayRaw) {
-      const res = processWhatsappOutboxBatch(memoryStore, body.ids)
       memoryStore.appendAudit({
         actorUserId: ctx.user.id,
         actorUsername: ctx.user.username,
@@ -318,91 +318,16 @@ export async function registerPhase3Routes(api: FastifyInstance) {
         targetType: 'WHATSAPP_OUTBOX',
         targetId: `wa_batch_${Date.now()}`,
         terminal: getClientTerminal(req),
-        reason: `Memproses ${res.sentCount} pesan antrean WhatsApp wali (simulasi lokal)`,
+        reason: `Memproses ${res.sentCount} pesan antrean WhatsApp wali (${res.mode}/${res.provider})`,
         metadataJson: res,
       })
-      return { ...res, mode: 'simulation' }
-    }
 
-    let safeGatewayUrl: URL
-    try {
-      safeGatewayUrl = new URL(gatewayRaw)
-    } catch {
-      return reply.code(400).send({ error: 'WA_GATEWAY_WEBHOOK_URL tidak valid' })
-    }
-    if (safeGatewayUrl.protocol !== 'https:' && safeGatewayUrl.protocol !== 'http:') {
-      return reply.code(400).send({ error: 'WA_GATEWAY_WEBHOOK_URL harus memakai skema http/https' })
-    }
-    const host = safeGatewayUrl.hostname.toLowerCase()
-    const isBlockedPrivateHost =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.startsWith('169.254.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    if (isBlockedPrivateHost) {
+      return res
+    } catch (e) {
       return reply
         .code(400)
-        .send({ error: 'WA_GATEWAY_WEBHOOK_URL tidak boleh mengarah ke jaringan privat/lokal' })
+        .send({ error: e instanceof Error ? e.message : 'Konfigurasi gateway WhatsApp tidak valid' })
     }
-
-    const idSet = body.ids && body.ids.length > 0 ? new Set(body.ids) : null
-    let processedCount = 0
-    let sentCount = 0
-    let failedCount = 0
-    const nowIso = new Date().toISOString()
-
-    for (const item of memoryStore.whatsappOutbox) {
-      if (item.status !== 'TERJADWAL') continue
-      if (idSet && !idSet.has(item.id)) continue
-      processedCount += 1
-      item.attempts += 1
-      try {
-        const resp = await fetch(safeGatewayUrl.toString(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: item.id,
-            to: item.whatsappNumber,
-            guardianName: item.guardianName,
-            eventType: item.eventType,
-            message: item.messageText,
-          }),
-          signal: AbortSignal.timeout(5000),
-        })
-        if (!resp.ok) {
-          item.status = 'GAGAL'
-          item.lastError = `HTTP ${resp.status}`
-          failedCount += 1
-        } else {
-          item.status = 'TERKIRIM_SIMULASI'
-          item.sentAt = nowIso
-          item.lastError = null
-          sentCount += 1
-        }
-      } catch (err) {
-        item.status = 'GAGAL'
-        item.lastError = err instanceof Error ? err.message : 'Timeout/Gagal koneksi gateway WA'
-        failedCount += 1
-      }
-    }
-
-    memoryStore.appendAudit({
-      actorUserId: ctx.user.id,
-      actorUsername: ctx.user.username,
-      actorRole: ctx.user.role,
-      action: 'WHATSAPP_OUTBOX_PROCESSED',
-      targetType: 'WHATSAPP_OUTBOX',
-      targetId: `wa_gw_${Date.now()}`,
-      terminal: getClientTerminal(req),
-      reason: `Kirim ${sentCount} pesan via WA Gateway (${failedCount} gagal)`,
-      metadataJson: { processedCount, sentCount, failedCount },
-    })
-
-    return { processedCount, sentCount, failedCount, mode: 'gateway' }
   })
 
   api.post('/notifications/whatsapp/daily-recap', async (req, reply) => {
@@ -413,29 +338,7 @@ export async function registerPhase3Routes(api: FastifyInstance) {
     ])
     if (!ctx) return
 
-    const todayWib = getWibDateKey()
-    let queuedCount = 0
-
-    for (const stu of memoryStore.students.values()) {
-      if (stu.status !== 'AKTIF') continue
-      const spentToday = getStudentDailySpentWib(memoryStore, stu.id)
-      if (spentToday <= 0n) continue
-
-      const eventTag = `REKAP_HARIAN_${todayWib}`
-      const alreadyQueued = memoryStore.whatsappOutbox.some(
-        (o) => o.studentId === stu.id && o.eventType === eventTag,
-      )
-      if (alreadyQueued) continue
-
-      const acc = memoryStore.ledgerAccounts.get(stu.ledgerAccountId)
-      const balance = acc?.balanceRupiah ?? 0n
-      const rec = enqueueWhatsappMessage(memoryStore, {
-        studentId: stu.id,
-        eventType: eventTag,
-        messageText: `[Pondok TRX] Rekap Harian (${todayWib}): Total belanja ananda ${stu.fullName} hari ini ${formatRupiah(spentToday)}. Sisa saldo dompet: ${formatRupiah(balance)}.`,
-      })
-      if (rec) queuedCount += 1
-    }
+    const { todayWib, queuedCount } = queueDailyWaRecapBatch(memoryStore)
 
     memoryStore.appendAudit({
       actorUserId: ctx.user.id,

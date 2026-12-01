@@ -445,12 +445,64 @@ export const guardianTopupTransferSchema = z.object({
 })
 
 export const guardianDailyLimitSchema = z.object({
-  dailyLimitRupiah: z.number().int().min(5_000).max(500_000),
+  dailyLimitRupiah: z.number().int().min(5_000).max(5_000_000),
 })
 
 export const guardianToggleLockSchema = z.object({
   locked: z.boolean(),
   reason: z.string().trim().max(200).optional(),
+})
+
+export const BILL_CATEGORIES = ['SPP', 'UANG_MAKAN', 'ASRAMA', 'LAUNDRY', 'LAINNYA'] as const
+export type BillCategory = (typeof BILL_CATEGORIES)[number]
+
+export const BILL_STATUSES = ['BELUM_BAYAR', 'LUNAS', 'DIBATALKAN'] as const
+export type BillStatus = (typeof BILL_STATUSES)[number]
+
+export const BILL_PAYMENT_CHANNELS = ['DOMPET_SANTRI', 'TUNAI_LOKET', 'VA_TRANSFER'] as const
+export type BillPaymentChannel = (typeof BILL_PAYMENT_CHANNELS)[number]
+
+export const WA_GATEWAY_PROVIDERS = ['generic', 'fonnte', 'wablas', 'meta'] as const
+export type WaGatewayProvider = (typeof WA_GATEWAY_PROVIDERS)[number]
+
+export const createBulkBillsSchema = z.object({
+  category: z.enum(BILL_CATEGORIES),
+  title: z.string().trim().min(3).max(120),
+  periodLabel: z.string().trim().min(2).max(40),
+  amountRupiah: z.number().int().min(1000).max(50_000_000),
+  dueDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal jatuh tempo wajib YYYY-MM-DD'),
+  targetClassId: z.string().min(1).nullable().optional(),
+  targetStudentId: z.string().min(1).nullable().optional(),
+})
+
+export const payBillSchema = z.object({
+  channel: z.enum(BILL_PAYMENT_CHANNELS).default('DOMPET_SANTRI'),
+  note: z.string().trim().max(200).optional(),
+})
+
+export const promoteClassSchema = z.object({
+  fromClassId: z.string().min(1),
+  toClassId: z.string().min(1),
+  note: z.string().trim().max(200).optional(),
+})
+
+export const graduateStudentSchema = z.object({
+  studentId: z.string().min(1),
+  newStatus: z.enum(['LULUS', 'KELUAR', 'PINDAH']).default('LULUS'),
+  refundChannel: z.enum(['KAS_PONDOK', 'REKENING_BANK']).default('KAS_PONDOK'),
+  reason: z.string().trim().min(3).max(300),
+})
+
+export const updateExtendedPolicySchema = z.object({
+  pondokName: z.string().trim().min(2).max(100),
+  pondokAddress: z.string().trim().min(2).max(200),
+  defaultDailyLimitRupiah: z.number().int().min(1000).max(5_000_000),
+  guardianMaxDailyLimitRupiah: z.number().int().min(10_000).max(5_000_000),
+  topupMakerCheckerThresholdRupiah: z.number().int().min(10_000).max(50_000_000),
+  largeTransactionThresholdRupiah: z.number().int().min(5_000).max(10_000_000),
+  cashSettlementExpiryMinutes: z.number().int().min(5).max(1440),
+  autoDailyWaRecapEnabled: z.boolean(),
+  dailyWaRecapHourWib: z.number().int().min(0).max(23),
 })
 
 export function formatRupiah(amount: number | bigint | string): string {
@@ -468,6 +520,16 @@ export function getWibDateKey(date: Date | string = new Date()): string {
     month: '2-digit',
     day: '2-digit',
   }).format(d)
+}
+
+export function getWibHour(date: Date = new Date()): number {
+  const formatted = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    hour12: false,
+  }).format(date)
+  const n = Number(formatted)
+  return Number.isFinite(n) ? n % 24 : 0
 }
 
 export function formatWib(isoString: string): string {

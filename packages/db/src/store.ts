@@ -1,4 +1,7 @@
 import type {
+  BillCategory,
+  BillPaymentChannel,
+  BillStatus,
   BiometricMethod,
   BiometricStatus,
   ClassGender,
@@ -273,9 +276,34 @@ export interface AuditLogRecord {
 }
 
 export interface SystemPolicyRecord {
+  pondokName: string
+  pondokAddress: string
   defaultDailyLimitRupiah: bigint
+  guardianMaxDailyLimitRupiah: bigint
   topupMakerCheckerThresholdRupiah: bigint
   largeTransactionThresholdRupiah: bigint
+  cashSettlementExpiryMinutes: number
+  autoDailyWaRecapEnabled: boolean
+  dailyWaRecapHourWib: number
+}
+
+export interface StudentBillRecord {
+  id: string
+  billNo: string
+  studentId: string
+  category: BillCategory
+  title: string
+  periodLabel: string
+  amountRupiah: bigint
+  dueDate: string
+  status: BillStatus
+  paymentChannel: BillPaymentChannel | null
+  journalId: string | null
+  note: string | null
+  createdByUserId: string
+  paidByUserId: string | null
+  createdAt: string
+  paidAt: string | null
 }
 
 export interface StudentBiometricRecord {
@@ -446,13 +474,31 @@ export class InMemoryPondokStore {
   collectiveFunds = new Map<string, CollectiveFundRecord>()
   collectiveContributions: CollectiveContributionRecord[] = []
   collectiveWithdrawals = new Map<string, CollectiveWithdrawalRecord>()
+  studentBills = new Map<string, StudentBillRecord>()
   posTerminals = new Map<string, PosTerminalRecord>()
   auditLogs: AuditLogRecord[] = []
   rateLimitMap = new Map<string, { count: number; resetAt: number }>()
+  workerState: {
+    lastRunAt: string | null
+    lastDailyRecapWibDate: string | null
+    totalSweptSettlements: number
+    totalRetriedWa: number
+  } = {
+    lastRunAt: null,
+    lastDailyRecapWibDate: null,
+    totalSweptSettlements: 0,
+    totalRetriedWa: 0,
+  }
   policy: SystemPolicyRecord = {
+    pondokName: 'Pondok TRX',
+    pondokAddress: 'Kantin & Keuangan Pondok Pesantren',
     defaultDailyLimitRupiah: 25_000n,
+    guardianMaxDailyLimitRupiah: 500_000n,
     topupMakerCheckerThresholdRupiah: 500_000n,
     largeTransactionThresholdRupiah: 50_000n,
+    cashSettlementExpiryMinutes: 30,
+    autoDailyWaRecapEnabled: true,
+    dailyWaRecapHourWib: 20,
   }
 
   constructor() {
@@ -477,6 +523,16 @@ export class InMemoryPondokStore {
         type: 'REKENING_BANK',
         ownerId: 'PONDOK',
         label: 'Rekening Penampung Bank BSI Lembaga',
+        balanceRupiah: 0n,
+        createdAt: now,
+      })
+    }
+    if (!this.ledgerAccounts.has('acc_tagihan_pondok')) {
+      this.ledgerAccounts.set('acc_tagihan_pondok', {
+        id: 'acc_tagihan_pondok',
+        type: 'DOMPET_KOLEKTIF',
+        ownerId: 'PONDOK_TAGIHAN',
+        label: 'Dana Penerimaan Tagihan Pondok (SPP/Makan/Asrama)',
         balanceRupiah: 0n,
         createdAt: now,
       })
@@ -538,13 +594,26 @@ export class InMemoryPondokStore {
     this.collectiveFunds.clear()
     this.collectiveContributions = []
     this.collectiveWithdrawals.clear()
+    this.studentBills.clear()
     this.posTerminals.clear()
     this.auditLogs = []
     this.rateLimitMap.clear()
+    this.workerState = {
+      lastRunAt: null,
+      lastDailyRecapWibDate: null,
+      totalSweptSettlements: 0,
+      totalRetriedWa: 0,
+    }
     this.policy = {
+      pondokName: 'Pondok TRX',
+      pondokAddress: 'Kantin & Keuangan Pondok Pesantren',
       defaultDailyLimitRupiah: 25_000n,
+      guardianMaxDailyLimitRupiah: 500_000n,
       topupMakerCheckerThresholdRupiah: 500_000n,
       largeTransactionThresholdRupiah: 50_000n,
+      cashSettlementExpiryMinutes: 30,
+      autoDailyWaRecapEnabled: true,
+      dailyWaRecapHourWib: 20,
     }
     this.ensureSystemAccounts()
   }
@@ -558,7 +627,7 @@ export class InMemoryPondokStore {
     }
 
     const raw = {
-      version: 4,
+      version: 5,
       users: Array.from(this.users.entries()),
       sessions: Array.from(this.sessions.entries()),
       academicYears: Array.from(this.academicYears.entries()),
@@ -586,8 +655,10 @@ export class InMemoryPondokStore {
       collectiveFunds: Array.from(this.collectiveFunds.entries()),
       collectiveContributions: this.collectiveContributions,
       collectiveWithdrawals: Array.from(this.collectiveWithdrawals.entries()),
+      studentBills: Array.from(this.studentBills.entries()),
       posTerminals: Array.from(this.posTerminals.entries()),
       auditLogs: this.auditLogs,
+      workerState: this.workerState,
       policy: this.policy,
     }
 
@@ -665,15 +736,36 @@ export class InMemoryPondokStore {
       this.collectiveContributions = data.collectiveContributions as CollectiveContributionRecord[]
     }
     loadMap(this.collectiveWithdrawals, data.collectiveWithdrawals)
+    loadMap(this.studentBills, data.studentBills)
     loadMap(this.posTerminals, data.posTerminals)
     if (Array.isArray(data.auditLogs)) {
       this.auditLogs = (data.auditLogs as AuditLogRecord[]).map((a) => Object.freeze(a))
     }
+    if (data.workerState && typeof data.workerState === 'object') {
+      const ws = data.workerState as Partial<typeof this.workerState>
+      this.workerState = {
+        lastRunAt: typeof ws.lastRunAt === 'string' ? ws.lastRunAt : null,
+        lastDailyRecapWibDate:
+          typeof ws.lastDailyRecapWibDate === 'string' ? ws.lastDailyRecapWibDate : null,
+        totalSweptSettlements:
+          typeof ws.totalSweptSettlements === 'number' ? ws.totalSweptSettlements : 0,
+        totalRetriedWa: typeof ws.totalRetriedWa === 'number' ? ws.totalRetriedWa : 0,
+      }
+    }
     if (data.policy && typeof data.policy === 'object') {
       const p = data.policy as Partial<SystemPolicyRecord>
       this.policy = {
+        pondokName: typeof p.pondokName === 'string' && p.pondokName ? p.pondokName : 'Pondok TRX',
+        pondokAddress:
+          typeof p.pondokAddress === 'string' && p.pondokAddress
+            ? p.pondokAddress
+            : 'Kantin & Keuangan Pondok Pesantren',
         defaultDailyLimitRupiah:
           typeof p.defaultDailyLimitRupiah === 'bigint' ? p.defaultDailyLimitRupiah : 25_000n,
+        guardianMaxDailyLimitRupiah:
+          typeof p.guardianMaxDailyLimitRupiah === 'bigint'
+            ? p.guardianMaxDailyLimitRupiah
+            : 500_000n,
         topupMakerCheckerThresholdRupiah:
           typeof p.topupMakerCheckerThresholdRupiah === 'bigint'
             ? p.topupMakerCheckerThresholdRupiah
@@ -682,6 +774,14 @@ export class InMemoryPondokStore {
           typeof p.largeTransactionThresholdRupiah === 'bigint'
             ? p.largeTransactionThresholdRupiah
             : 50_000n,
+        cashSettlementExpiryMinutes:
+          typeof p.cashSettlementExpiryMinutes === 'number' && p.cashSettlementExpiryMinutes >= 5
+            ? p.cashSettlementExpiryMinutes
+            : 30,
+        autoDailyWaRecapEnabled:
+          typeof p.autoDailyWaRecapEnabled === 'boolean' ? p.autoDailyWaRecapEnabled : true,
+        dailyWaRecapHourWib:
+          typeof p.dailyWaRecapHourWib === 'number' ? p.dailyWaRecapHourWib : 20,
       }
     }
 

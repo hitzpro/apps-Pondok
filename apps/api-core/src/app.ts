@@ -12,6 +12,8 @@ import { registerBiometricRoutes } from './modules/biometric.routes'
 import { registerPhase3Routes } from './modules/phase3.routes'
 import { registerGuardianRoutes } from './modules/guardian.routes'
 import { registerReportRoutes } from './modules/report.routes'
+import { registerOpsRoutes } from './modules/ops.routes'
+import { startBackgroundWorker, stopBackgroundWorker } from './worker'
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
@@ -23,6 +25,14 @@ export async function buildApp(options?: { logger?: boolean | object }): Promise
 
   await app.register(helmet, {
     contentSecurityPolicy: false,
+  })
+
+  app.addHook('onReady', async () => {
+    startBackgroundWorker(app)
+  })
+
+  app.addHook('onClose', async () => {
+    stopBackgroundWorker()
   })
 
   app.addHook('onResponse', async (req, reply) => {
@@ -69,6 +79,7 @@ export async function buildApp(options?: { logger?: boolean | object }): Promise
       await registerPhase3Routes(api)
       await registerGuardianRoutes(api)
       await registerReportRoutes(api)
+      await registerOpsRoutes(api)
       await registerAuditRoutes(api)
     },
     { prefix: '/api' },

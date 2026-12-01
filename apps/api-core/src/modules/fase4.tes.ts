@@ -339,10 +339,10 @@ describe('Fase 4 — Portal Orang Tua, Rekap WA Harian, Laporan & Snapshot Persi
     const ahmadBefore = Array.from(memoryStore.students.values()).find((s) => s.nis === '2026001')!
     const ahmadBalBefore = memoryStore.ledgerAccounts.get(ahmadBefore.ledgerAccountId)!.balanceRupiah
 
-    // Simulasi server restart (reset menyisakan hanya 2 akun sistem awal, lalu dihidrasi ulang dari JSON snapshot PostgreSQL)
+    // Simulasi server restart (reset menyisakan hanya 3 akun sistem awal, lalu dihidrasi ulang dari JSON snapshot PostgreSQL)
     memoryStore.reset()
     expect(memoryStore.students.size).toBe(0)
-    expect(memoryStore.ledgerAccounts.size).toBe(2)
+    expect(memoryStore.ledgerAccounts.size).toBe(3)
 
     memoryStore.hydrateSnapshot(JSON.parse(snapshotJson) as Record<string, unknown>)
 

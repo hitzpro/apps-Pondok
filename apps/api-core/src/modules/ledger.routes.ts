@@ -34,13 +34,19 @@ export async function registerLedgerRoutes(api: FastifyInstance) {
         isBalanced: g.isBalanced,
       },
       policy: {
+        pondokName: memoryStore.policy.pondokName,
+        pondokAddress: memoryStore.policy.pondokAddress,
         defaultDailyLimitRupiah: Number(memoryStore.policy.defaultDailyLimitRupiah),
+        guardianMaxDailyLimitRupiah: Number(memoryStore.policy.guardianMaxDailyLimitRupiah),
         topupMakerCheckerThresholdRupiah: Number(
           memoryStore.policy.topupMakerCheckerThresholdRupiah,
         ),
         largeTransactionThresholdRupiah: Number(
           memoryStore.policy.largeTransactionThresholdRupiah,
         ),
+        cashSettlementExpiryMinutes: memoryStore.policy.cashSettlementExpiryMinutes,
+        autoDailyWaRecapEnabled: memoryStore.policy.autoDailyWaRecapEnabled,
+        dailyWaRecapHourWib: memoryStore.policy.dailyWaRecapHourWib,
       },
     }
   })
@@ -55,6 +61,7 @@ export async function registerLedgerRoutes(api: FastifyInstance) {
     }
 
     memoryStore.policy = {
+      ...memoryStore.policy,
       defaultDailyLimitRupiah: BigInt(parsed.data.defaultDailyLimitRupiah),
       topupMakerCheckerThresholdRupiah: BigInt(parsed.data.topupMakerCheckerThresholdRupiah),
       largeTransactionThresholdRupiah: BigInt(parsed.data.largeTransactionThresholdRupiah),
@@ -68,7 +75,7 @@ export async function registerLedgerRoutes(api: FastifyInstance) {
       targetType: 'POLICY',
       targetId: 'system_policy',
       terminal: getClientTerminal(req),
-      reason: 'Pembaruan parameter kebijakan Fase 0.5',
+      reason: 'Pembaruan parameter kebijakan dasar',
       metadataJson: parsed.data,
     })
 
